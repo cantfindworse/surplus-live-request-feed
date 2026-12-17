@@ -135,7 +135,9 @@
       const req = sum('requests_24h');
       const first = !market;
       for (const m of ms) ref.set(m.model, { din: Number(m.direct_input_per_1m) || 0, dout: Number(m.direct_output_per_1m) || 0,
-        tps: Number(m.tps_p50) || 0, ttft: Number(m.ttft_p50_ms) || 0 });
+        tps: Number(m.tps_p50) || 0, ttft: Number(m.ttft_p50_ms) || 0,
+        bestOff: typeof m.best_live_discount_pct === 'number' ? m.best_live_discount_pct : null,
+        sellers: typeof m.num_sellers === 'number' ? m.num_sellers : null });
       market = {
         req, rps: req / 86400, tok: sum('input_tokens_24h') + sum('output_tokens_24h'), usd: sum('volume_24h'),
         active: ms.filter(m => m.requests_24h > 0).length,
@@ -159,7 +161,7 @@
   }
 
   // ---------- the scrolling feed ----------
-  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['trusted', 9], ['in', 11], ['out', 9], ['paid', 11], ['list', 11], ['off', 8], ['$/1M', 9], ['~time', 9], ['wait', 0]];
+  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['trusted', 9], ['in', 11], ['out', 9], ['paid', 11], ['list', 11], ['saved', 11], ['off', 8], ['vs best', 9], ['$/1M', 9], ['sellers', 9], ['~time', 9], ['wait', 0]];
   $('cols').textContent = COLS.map(([n, w]) => (n + '  ').padEnd(w)).join('');
 
   function lineFor(f) {
@@ -170,12 +172,17 @@
     if (list == null && r && (r.din || r.dout)) list = (f.inTok * r.din + f.outTok * r.dout) / 1e6;
     const pct = list > 0 ? (1 - f.cost / list) * 100 : null;
     const off = pct == null ? '' : (pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%';
+    const saved = list > 0 && list >= f.cost ? usd(list - f.cost) : '';
+    // How this request's discount compares with the best discount on offer for the model right now, in percentage points.
+    const gap = pct != null && r && r.bestOff != null ? Math.round(pct - r.bestOff) : null;
+    const vsBest = gap == null ? '' : (gap > 0 ? '+' : '') + gap + ' pt';
+    const sellers = r && r.sellers != null ? String(r.sellers) : '';
     const tok = f.inTok + f.outTok;
     const per1m = tok > 0 ? '$' + (f.cost / tok).toFixed(2) : '';          // micro-dollars per token equals dollars per 1M
     const secs = r && r.tps > 0 && f.outTok > 0 ? '~' + ((r.ttft + f.outTok / r.tps * 1000) / 1000).toFixed(1) + 's' : '';
     const wait = f.settled > f.requested ? dur(f.settled - f.requested) : '';
     const v = [clock(f.requested), f.model, f.route || 'not listed', f.trusted === true ? 'yes' : f.trusted === false ? 'no' : '',
-      nf0.format(f.inTok), nf0.format(f.outTok), usd(f.cost), list != null && list > 0 ? usd(list) : '', off, per1m, secs, wait];
+      nf0.format(f.inTok), nf0.format(f.outTok), usd(f.cost), list != null && list > 0 ? usd(list) : '', saved, off, vsBest, per1m, sellers, secs, wait];
     li.textContent = v.map((s, i) => (s + '  ').padEnd(COLS[i][1])).join('');
     return li;
   }
