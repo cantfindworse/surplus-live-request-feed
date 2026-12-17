@@ -161,8 +161,8 @@
   }
 
   // ---------- the scrolling feed ----------
-  // Most important first: what it was, what it cost and the deal it got; context about the model goes last.
-  const COLS = [['requested', 10], ['model', 38], ['paid', 11], ['off', 8], ['in', 11], ['out', 9], ['route', 30], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['~time', 9], ['trusted', 9], ['sellers', 9], ['wait', 0]];
+  // Column order chosen by the owner: the request and its cost first, then the extra detail.
+  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['paid', 11], ['in', 11], ['out', 9], ['off', 8], ['~time', 9], ['trusted', 9], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['sellers', 9], ['wait', 0]];
   $('cols').textContent = COLS.map(([n, w]) => (n + '  ').padEnd(w)).join('');
 
   function lineFor(f) {
@@ -182,9 +182,9 @@
     const per1m = tok > 0 ? '$' + (f.cost / tok).toFixed(2) : '';          // micro-dollars per token equals dollars per 1M
     const secs = r && r.tps > 0 && f.outTok > 0 ? '~' + ((r.ttft + f.outTok / r.tps * 1000) / 1000).toFixed(1) + 's' : '';
     const wait = f.settled > f.requested ? dur(f.settled - f.requested) : '';
-    const v = [clock(f.requested), f.model, usd(f.cost), off, nf0.format(f.inTok), nf0.format(f.outTok), f.route || 'not listed',
-      saved, vsBest, list != null && list > 0 ? usd(list) : '', per1m, secs,
-      f.trusted === true ? 'yes' : f.trusted === false ? 'no' : '', sellers, wait];
+    const v = [clock(f.requested), f.model, f.route || 'not listed', usd(f.cost), nf0.format(f.inTok), nf0.format(f.outTok), off, secs,
+      f.trusted === true ? 'yes' : f.trusted === false ? 'no' : '',
+      saved, vsBest, list != null && list > 0 ? usd(list) : '', per1m, sellers, wait];
     li.textContent = v.map((s, i) => (s + '  ').padEnd(COLS[i][1])).join('');
     return li;
   }
