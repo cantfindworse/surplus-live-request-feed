@@ -13,9 +13,14 @@
   p { margin: 0; }
   button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
   .small { color: var(--muted); }
-  #cols { margin-top: 12px; white-space: pre-wrap; }
+  /* The table of requests never wraps: on a narrow screen it scrolls sideways as one block, so columns stay lined up. */
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  #table { margin-top: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #table > div { width: max-content; min-width: 100%; }
+  #cols { white-space: pre; }
+  @media (max-width: 700px) { body { font-size: 12px; margin: 10px; } }
   #feed { list-style: none; margin: 0; padding: 0; }
-  #feed li { white-space: pre-wrap; }
+  #feed li { white-space: pre; }
 </style>
 
 </head>
@@ -25,8 +30,10 @@
   <p class="small" id="totals"></p>
   <p class="small" id="status"></p>
   <p><button id="theme" type="button">Dark mode</button></p>
-  <p class="small" id="cols"></p>
-  <ul id="feed" aria-live="off"></ul>
+  <div id="table"><div>
+    <p class="small" id="cols"></p>
+    <ul id="feed" aria-live="off"></ul>
+  </div></div>
   <p class="small" id="more"></p>
 
 <script>
