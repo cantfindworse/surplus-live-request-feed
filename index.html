@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surplus live request feed</title>
+<style>
+  :root { --bg: #ffffff; --text: #000000; --muted: #666666; --link: #0000ee; }
+  :root[data-theme="dark"] { --bg: #000000; --text: #e6e6e6; --muted: #999999; --link: #8ab4f8; }
+  html, body { background: var(--bg); color: var(--text); }
+  body { margin: 12px; font: 13px/1.5 ui-monospace, Consolas, "Courier New", monospace; }
+  h1 { font-size: 13px; font-weight: bold; margin: 0; }
+  p { margin: 0; }
+  button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
+  .small { color: var(--muted); }
+  #cols { margin-top: 12px; white-space: pre-wrap; }
+  #feed { list-style: none; margin: 0; padding: 0; }
+  #feed li { white-space: pre-wrap; }
+</style>
+
+</head>
+<body>
+  <h1>Surplus live request feed</h1>
+  <p id="speed">Connecting…</p>
+  <p class="small" id="totals"></p>
+  <p class="small" id="status"></p>
+  <p><button id="theme" type="button">Dark mode</button></p>
+  <p class="small" id="cols"></p>
+  <ul id="feed" aria-live="off"></ul>
+  <p class="small" id="more"></p>
+
+<script>
+(() => {
+  const API = 'https://api.surplusintelligence.ai/api/markets';
+  const FEED_EVERY_MS = 3000;          // 20 checks a minute; the limit is 180
+  const MARKETS_EVERY_MS = 5 * 60e3;
+  const BOOK_MODELS = 20;              // extra fills come from the busiest models' order books
+  const CADENCE_MS = 15 * 60e3;        // the API settles a snapshot every 15 minutes
+  const PAGE = 40;                     // lines added each time you reach the bottom
+  const MAX_HISTORY = 20000;           // data kept in memory; only the lines on screen are in the page
+
+  const $ = id => document.getElementById(id);
+  const seen = new Set();
+  let queue = [];                      // fills waiting to be shown, oldest first
+  let market = null, newestSettled = 0, lastArrival = 0, publishDelay = 8.5 * 60e3;
+  let firstLoad = true, backoffUntil = 0, lastOk = 0, lastError = '', booksBusy = false;
+  const ref = new Map();               // model -> list price per 1M tokens and typical speed
+  let history = [];                    // every fill shown so far, newest first
+  let rendered = 0;                    // how many of those are currently lines in the page
+  const openedAt = Date.now();
+
+  // ---------- theme ----------
+  const root = document.documentElement;
+  function setTheme(t) { root.dataset.theme = t; $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }
+  let saved = 'light';
+  try { saved = localStorage.getItem('surplusTape.theme') || 'light'; } catch (e) {}
+  setTheme(saved);
+  $('theme').addEventListener('click', () => {
+    const t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(t);
+    try { localStorage.setItem('surplusTape.theme', t); } catch (e) {}
+  });
+
+  // ---------- formatting ----------
+  const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const compact = n => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(n);
+  const usd = micro => { const v = micro / 1e6; return v >= 100 ? '$' + nf0.format(v) : v >= 0.01 ? '$' + v.toFixed(2) : '$' + v.toFixed(6); };
+  const clock = ms => new Date(ms).toLocaleTimeString([], { hour12: false });
+  const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
+  const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const ulidTime = id => {             // the first 10 characters of the request ID are its millisecond timestamp
+    if (typeof id !== 'string' || id.length < 10) return null;
+    let n = 0;
+    for (let i = 0; i < 10; i++) { const v = B32.indexOf(id[i].toUpperCase()); if (v < 0) return null; n = n * 32 + v; }
+    return n > 1.4e12 && n < 4e12 ? n : null;
+  };
+
+  // ---------- fetching ----------
+  async function getJson(url) {
+    const res = await fetch(url, { cache: 'no-cache' });   // unchanged data comes back as a tiny 304
+    if (res.status === 429) {
+      const wait = Number(res.headers.get('retry-after')) || 30;
+      backoffUntil = Date.now() + wait * 1000;
+      throw new Error('rate limited for ' + wait + 's');
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+
+  function addFills(items, model) {
+    let added = 0, sawNewer = false;
+    for (const it of items || []) {
+      if (!it || !it.id || seen.has(it.id)) continue;
+      seen.add(it.id);
+      const settled = Number(it.created_at) || 0;
+      if (settled > newestSettled + 5000) sawNewer = true;
+      if (settled > newestSettled) newestSettled = settled;
+      queue.push({
+        model: it.model || model || 'unknown', route: it.route || null,
+        inTok: Number(it.input_tokens) || 0, outTok: Number(it.output_tokens) || 0,
+        cost: Number(it.cost_usd) || 0, requested: ulidTime(it.id) || settled, settled,
+        list: it.direct_cost_usd != null ? Number(it.direct_cost_usd) : null,
+        trusted: typeof it.trusted === 'boolean' ? it.trusted : null
+      });
+      added++;
+    }
+    if (added) queue.sort((a, b) => a.requested - b.requested);
+    return { added, sawNewer };
+  }
+
+  async function pollFeed() {
+    if (Date.now() >= backoffUntil) {
+      try {
+        const data = await getJson(API + '/feed');
+        const { sawNewer } = addFills(data.items);
+        lastOk = Date.now(); lastError = '';
+        if (firstLoad) {
+          firstLoad = false;
+          setTimeout(start, 12000);          // start anyway if the extra fills are slow to load
+        } else if (sawNewer) {
+          lastArrival = Date.now();
+          publishDelay = Math.min(14 * 60e3, Math.max(60e3, lastArrival - newestSettled));
+          setTimeout(pollBooks, 4000);
+          setTimeout(pollBooks, 60000);
+        }
+      } catch (e) { lastError = e.message; }
+    }
+    setTimeout(pollFeed, FEED_EVERY_MS);
+  }
+
+  async function pollMarkets() {
+    try {
+      const ms = ((await getJson(API)).markets || []).filter(m => m && m.model);
+      const sum = k => ms.reduce((a, m) => a + (Number(m[k]) || 0), 0);
+      const req = sum('requests_24h');
+      const first = !market;
+      for (const m of ms) ref.set(m.model, { din: Number(m.direct_input_per_1m) || 0, dout: Number(m.direct_output_per_1m) || 0,
+        tps: Number(m.tps_p50) || 0, ttft: Number(m.ttft_p50_ms) || 0 });
+      market = {
+        req, rps: req / 86400, tok: sum('input_tokens_24h') + sum('output_tokens_24h'), usd: sum('volume_24h'),
+        active: ms.filter(m => m.requests_24h > 0).length,
+        top: ms.filter(m => m.requests_24h > 0).sort((a, b) => b.requests_24h - a.requests_24h).slice(0, BOOK_MODELS).map(m => m.model)
+      };
+      if (first) pollBooks();
+    } catch (e) { /* totals are optional; the feed keeps running */ }
+    setTimeout(pollMarkets, market ? MARKETS_EVERY_MS : 20000);
+  }
+
+  async function pollBooks() {
+    if (!market || booksBusy) return;
+    booksBusy = true;
+    for (let i = 0; i < market.top.length && Date.now() >= backoffUntil; i += 5) {
+      await Promise.all(market.top.slice(i, i + 5).map(async model => {
+        try { addFills((await getJson(API + '/' + encodeURIComponent(model))).recent_fills, model); } catch (e) {}
+      }));
+    }
+    booksBusy = false;
+    if (!firstLoad) start();
+  }
+
+  // ---------- the scrolling feed ----------
+  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['trusted', 9], ['in', 11], ['out', 9], ['paid', 11], ['list', 11], ['off', 8], ['$/1M', 9], ['~time', 9], ['wait', 0]];
+  $('cols').textContent = COLS.map(([n, w]) => (n + '  ').padEnd(w)).join('');
+
+  function lineFor(f) {
+    const li = document.createElement('li');
+    const r = ref.get(f.model);
+    // List price: given by the API for some fills, otherwise worked out from the model's reference price.
+    let list = f.list;
+    if (list == null && r && (r.din || r.dout)) list = (f.inTok * r.din + f.outTok * r.dout) / 1e6;
+    const pct = list > 0 ? (1 - f.cost / list) * 100 : null;
+    const off = pct == null ? '' : (pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%';
+    const tok = f.inTok + f.outTok;
+    const per1m = tok > 0 ? '$' + (f.cost / tok).toFixed(2) : '';          // micro-dollars per token equals dollars per 1M
+    const secs = r && r.tps > 0 && f.outTok > 0 ? '~' + ((r.ttft + f.outTok / r.tps * 1000) / 1000).toFixed(1) + 's' : '';
+    const wait = f.settled > f.requested ? dur(f.settled - f.requested) : '';
+    const v = [clock(f.requested), f.model, f.route || 'not listed', f.trusted === true ? 'yes' : f.trusted === false ? 'no' : '',
+      nf0.format(f.inTok), nf0.format(f.outTok), usd(f.cost), list != null && list > 0 ? usd(list) : '', off, per1m, secs, wait];
+    li.textContent = v.map((s, i) => (s + '  ').padEnd(COLS[i][1])).join('');
+    return li;
+  }
+
+  const nearBottom = () => $('more').getBoundingClientRect().top < window.innerHeight + 300;
+
+  function keepCount() {               // enough lines to fill the window, plus a little
+    const first = $('feed').firstChild;
+    const h = first ? first.offsetHeight || 20 : 20;
+    return Math.max(PAGE, Math.ceil(window.innerHeight / h) + 20);
+  }
+
+  function loadOlder() {               // add older lines only while the bottom of the page is in view
+    const feed = $('feed');
+    for (let n = 0; n < 3 && rendered < history.length && nearBottom(); n++) {
+      const frag = document.createDocumentFragment();
+      const end = Math.min(history.length, rendered + PAGE);
+      for (let i = rendered; i < end; i++) frag.appendChild(lineFor(history[i]));
+      feed.appendChild(frag);
+      rendered = end;
+    }
+    updateMore();
+  }
+
+  function updateMore() {
+    const left = history.length - rendered;
+    $('more').textContent = !history.length ? '' : left > 0 ? left + ' older requests. Scroll down to load them.' : 'No older requests. That is everything this page has received.';
+  }
+
+  function showNext() {
+    const f = queue.shift();
+    if (!f) return;
+    history.unshift(f);
+    if (history.length > MAX_HISTORY) { history.length = MAX_HISTORY; rendered = Math.min(rendered, MAX_HISTORY); }
+    const feed = $('feed');
+    feed.prepend(lineFor(f));
+    rendered++;
+    if (window.scrollY < 200) {        // back at the top: drop the older lines from the page again
+      const keep = keepCount();
+      while (rendered > keep && feed.lastChild) { feed.lastChild.remove(); rendered--; }
+    }
+    updateMore();
+  }
+
+  let started = false;
+  function start() {                   // show a first screenful at once, then drip the rest
+    if (started) return;
+    started = true;
+    // The older part of the first batch goes straight into history, to be loaded on scroll; the rest is dripped in live.
+    history = queue.splice(0, Math.floor(queue.length * 0.6)).reverse();
+    loadOlder();
+    window.addEventListener('scroll', loadOlder, { passive: true });
+    window.addEventListener('resize', loadOlder);
+    drip();
+  }
+
+  const nextExpected = () => (lastArrival || newestSettled + publishDelay) + CADENCE_MS;
+
+  function drip() {                    // spread the waiting fills over the time left until the next snapshot
+    let wait = 1000;
+    if (queue.length) {
+      showNext();
+      const left = Math.max(45e3, nextExpected() - Date.now());
+      wait = Math.min(5000, Math.max(200, left / Math.max(1, queue.length))) * (0.5 + Math.random());
+    }
+    setTimeout(drip, wait);
+  }
+
+  function tick() {
+    const now = Date.now();
+    if (market) {
+      const since = market.rps * (now - openedAt) / 1000;
+      $('speed').innerHTML = '';
+      const b = document.createElement('b'); b.textContent = (market.rps >= 100 ? nf0.format(market.rps) : market.rps.toFixed(1)) + ' requests per second';
+      $('speed').append(b, ' across the whole market (24-hour average). About ' + nf0.format(since) + ' since you opened this page.');
+      $('totals').textContent = 'Last 24 hours: ' + compact(market.req) + ' requests, ' + compact(market.tok) + ' tokens, ' +
+        usd(market.usd) + ' spent, ' + market.active + ' models in use.';
+    } else if (lastOk) $('speed').textContent = 'Loading market totals…';
+
+    let s;
+    if (!lastOk) s = lastError ? 'Not connected (' + lastError + '). Retrying.' : 'Connecting…';
+    else if (now - lastOk > 15000) s = 'Connection lost ' + dur(now - lastOk) + ' ago' + (lastError ? ' (' + lastError + ')' : '') + '. Retrying.';
+    else if (!started) s = 'Connected. Loading the latest fills…';
+    else {
+      const eta = nextExpected() - now;
+      s = 'Live. Real requests, replayed from the ' + clock(newestSettled) + ' snapshot (the API releases a sample every 15 minutes, several minutes late). ' +
+        history.length + ' shown, ' + queue.length + ' waiting. Next snapshot ' + (eta > 0 ? 'in about ' + dur(eta) : 'due any moment') + '.';
+    }
+    $('status').textContent = s;
+  }
+
+  pollFeed(); pollMarkets(); setInterval(tick, 1000); tick();
+})();
+</script>
+</body>
+</html>
