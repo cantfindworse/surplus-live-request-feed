@@ -42,7 +42,7 @@
   const $ = id => document.getElementById(id);
   const seen = new Set();
   let queue = [];                      // fills waiting to be shown, oldest first
-  let market = null, newestSettled = 0, lastArrival = 0, publishDelay = 8.5 * 60e3;
+  let market = null, newestSettled = 0, lastArrival = 0, publishDelay = 9 * 60e3;
   let firstLoad = true, backoffUntil = 0, lastOk = 0, lastError = '', booksBusy = false;
   const ref = new Map();               // model -> list price per 1M tokens and typical speed
   let history = [];                    // every fill shown so far, newest first
@@ -238,6 +238,28 @@
     loadOlder();
     window.addEventListener('scroll', loadOlder, { passive: true });
     window.addEventListener('resize', loadOlder);
+
+    // Scrolling up while already at the top pulls waiting lines in early. The steady pace then slows to match what is left.
+    let pulled = 0, touchY = null;
+    const pull = px => {
+      pulled += px;
+      let n = Math.min(10, Math.floor(pulled / 40));
+      if (n > 0) pulled = 0;
+      while (n-- > 0 && queue.length) showNext();
+    };
+    window.addEventListener('wheel', e => {
+      if (window.scrollY <= 0 && e.deltaY < 0) pull(-e.deltaY * (e.deltaMode === 1 ? 40 : 1));
+    }, { passive: true });
+    window.addEventListener('touchstart', e => { touchY = e.touches[0].clientY; }, { passive: true });
+    window.addEventListener('touchmove', e => {
+      const y = e.touches[0].clientY;
+      if (touchY != null && window.scrollY <= 0 && y > touchY) pull(y - touchY);
+      touchY = y;
+    }, { passive: true });
+    window.addEventListener('keydown', e => {
+      if (window.scrollY > 0) return;
+      if (e.key === 'ArrowUp') pull(40); else if (e.key === 'PageUp') pull(400);
+    });
     drip();
   }
 
@@ -248,8 +270,8 @@
     if (queue.length) {
       showNext();
       const left = Math.max(45e3, nextExpected() - Date.now());
-      // About two lines a second, and faster still if needed to finish before the next snapshot.
-      wait = Math.min(500, Math.max(60, left / Math.max(1, queue.length))) * (0.5 + Math.random());
+      // Spread what is waiting evenly over the time left, so the last line lands as the next snapshot is due.
+      wait = Math.min(30000, Math.max(60, left / Math.max(1, queue.length))) * (0.5 + Math.random());
     }
     setTimeout(drip, wait);
   }
@@ -272,7 +294,7 @@
     else {
       const eta = nextExpected() - now;
       s = 'Live. Real requests, replayed from the ' + clock(newestSettled) + ' snapshot (the API releases a sample every 15 minutes, several minutes late). ' +
-        history.length + ' shown, ' + queue.length + ' waiting. Next snapshot ' + (eta > 0 ? 'in about ' + dur(eta) : 'due any moment') + '.';
+        history.length + ' shown, ' + queue.length + ' waiting' + (queue.length ? ' (scroll up at the top to pull them in sooner)' : '') + '. Next snapshot ' + (eta > 0 ? 'in about ' + dur(eta) : 'due any moment') + '.';
     }
     $('status').textContent = s;
   }
