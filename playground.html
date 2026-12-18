@@ -146,7 +146,7 @@
     if (!models.size) return;
     if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models' + (ranked ? ', busiest on Surplus in the last 24 hours first' : '') + '. Click the box to see them all, or type to search, then pick one.'; return; }
     $('modelInfo').textContent = m.name + '. ' + (m.kind === 'image' ? 'Makes an image from your prompt. Listed price: ' + priceOf(m) + '.'
-      : 'Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
+      : 'Surplus lists it as a text model; for a picture, pick one marked "image". Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
     try { localStorage.setItem('surplusPlayground.model', $('model').value.trim()); } catch (e) {}
   }
   async function loadModels() {
@@ -240,6 +240,29 @@
   let messages = [], running = null;
   const line = (cls, text) => { const p = document.createElement('p'); p.className = cls; p.textContent = text; $('log').append(p); return p; };
   const nearBottom = () => window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 160;
+  // The page follows a reply as it is written, until you scroll up. It follows again once you are back at the bottom.
+  let stick = true, lastY = window.scrollY, autoY = -1;
+  const toBottom = () => { autoY = document.documentElement.scrollHeight; window.scrollTo(0, autoY); };
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (y < lastY - 2) stick = false;
+    else if (window.innerHeight + y >= document.documentElement.scrollHeight - 8) stick = true;
+    lastY = y;
+  }, { passive: true });
+  window.addEventListener('wheel', e => { if (e.deltaY < 0) stick = false; }, { passive: true });
+  window.addEventListener('touchmove', () => { if (window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 8) stick = false; }, { passive: true });
+
+  // A model's thinking can run long, so it sits behind a link and only its length shows.
+  function addThinking(before) {
+    const head = document.createElement('p'), btn = document.createElement('button'), body = document.createElement('p');
+    let n = 0;
+    const label = () => { btn.textContent = (body.hidden ? 'Show' : 'Hide') + ' thinking (' + nf0.format(n) + ' characters)'; };
+    btn.type = 'button'; body.className = 'think'; body.hidden = true;
+    btn.addEventListener('click', () => { body.hidden = !body.hidden; label(); });
+    head.append(btn); before.before(head, body); label();
+    return { add(s) { body.textContent += s; n += s.length; label(); } };
+  }
+
   function setRunning(ctrl) {
     running = ctrl;
     $('send').disabled = !!ctrl; $('stop').disabled = !ctrl;
@@ -316,7 +339,8 @@
     line('who', 'you');
     line('msg', text);
     line('who', model);
-    let think = null;
+    stick = nearBottom();
+    let think = null, pics = null, picCount = 0;
     const out = line('msg', '');
     const meta = line('small', 'Waiting for the first words…');
     const ctrl = new AbortController(), started = Date.now();
@@ -350,17 +374,28 @@
             if (j.usage) usage = j.usage;
             const d = j.choices && j.choices[0] && j.choices[0].delta;
             if (!d) continue;
-            const follow = nearBottom();
             const thought = d.reasoning_content || d.reasoning;
-            if (typeof thought === 'string' && thought) {
-              if (!think) { think = document.createElement('p'); think.className = 'think'; out.before(think); }
-              think.textContent += thought;
+            if (typeof thought === 'string' && thought) {       // the model's working-out, before its answer
+              if (!think) { think = addThinking(out); if (!firstAt) meta.textContent = 'Thinking before it answers…'; }
+              think.add(thought);
             }
-            if (typeof d.content === 'string' && d.content) {
+            const parts = Array.isArray(d.content) ? d.content : [];
+            const words = typeof d.content === 'string' ? d.content : parts.map(c => c && c.type === 'text' && typeof c.text === 'string' ? c.text : '').join('');
+            if (words) {
               if (!firstAt) { firstAt = Date.now(); meta.textContent = 'Writing…'; }
-              reply += d.content; out.textContent = reply;
+              reply += words; out.textContent = reply;
             }
-            if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
+            // Some chat models answer with a picture inside the reply; show it under the words.
+            for (const im of (Array.isArray(d.images) ? d.images : []).concat(parts)) {
+              const url = im && im.image_url && (typeof im.image_url === 'string' ? im.image_url : im.image_url.url);
+              if (typeof url !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,/.test(url)) continue;
+              if (!pics) { pics = document.createElement('p'); pics.className = 'pic'; meta.before(pics); }
+              if (!firstAt) firstAt = Date.now();
+              const img = new Image(); img.alt = 'Image made for the prompt: ' + text.slice(0, 200); img.src = url;
+              const save = document.createElement('a'); save.href = url; save.download = 'surplus-image-' + (++picCount) + '.' + url.slice(11, url.indexOf(';')).replace('jpeg', 'jpg'); save.textContent = 'Save image';
+              pics.append(img, save);
+            }
+            if (stick) toBottom();
           }
         }
       }
@@ -379,8 +414,9 @@
     }
     if (!failed) bits.push(((Date.now() - started) / 1000).toFixed(1) + 's' + (firstAt ? ', first words after ' + ((firstAt - started) / 1000).toFixed(1) + 's.' : '.'));
     meta.textContent = bits.join(' ');
-    if (!reply && !failed && !stopped) out.textContent = '(empty reply)';
-    if (!reply && (failed || stopped)) { out.remove(); $('prompt').value = text; }   // give the prompt back to try again
+    if (!reply && pics) out.remove();
+    else if (!reply && !failed && !stopped) out.textContent = '(empty reply)';
+    if (!reply && !pics && (failed || stopped)) { out.remove(); $('prompt').value = text; }   // give the prompt back to try again
     setRunning(null);
   }
 
