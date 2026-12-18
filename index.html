@@ -12,6 +12,7 @@
   h1 { font-size: 13px; font-weight: bold; margin: 0; }
   p { margin: 0; }
   button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
+  a { color: var(--link); }
   .small { color: var(--muted); }
   /* The table of requests never wraps: on a narrow screen it scrolls sideways as one block, so columns stay lined up. */
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -21,6 +22,27 @@
   @media (max-width: 700px) { body { font-size: 12px; margin: 10px; } }
   #feed { list-style: none; margin: 0; padding: 0; }
   #feed li { white-space: pre; }
+  /* Intelligence vs price chart */
+  :root { --accent: #0b6bcb; --grid: #dcdcdc; }
+  :root[data-theme="dark"] { --accent: #3b9dff; --grid: #2b2b2b; }
+  [hidden] { display: none !important; }
+  h2 { font-size: 13px; font-weight: bold; margin: 12px 0 0; }
+  #chartview p { max-width: 110ch; }
+  #chart { position: relative; margin-top: 10px; }
+  #plot { display: block; touch-action: pan-y; }
+  #plot text { font-family: inherit; font-size: 11px; fill: var(--muted); }
+  #plot .name { font-size: 12px; fill: var(--text); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+  #plot .grid { stroke: var(--grid); stroke-width: 1; }
+  #plot .dash { stroke-dasharray: 2 3; }
+  #plot .frontier { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+  #plot .dot { fill: var(--accent); stroke: none; }   /* each dot fades the further it sits below the frontier */
+  #plot .dot.front { fill: var(--accent); fill-opacity: 1; stroke: var(--bg); stroke-width: 2; }
+  #plot .hot { fill: none; stroke: var(--text); stroke-width: 1.5; pointer-events: none; }
+  #tip { position: absolute; pointer-events: none; z-index: 1; white-space: nowrap; padding: 6px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--muted); }
+  #tip b { display: block; }
+  #rowswrap { margin-top: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #rows { list-style: none; margin: 0; padding: 0; width: max-content; }
+  #rows li { white-space: pre; }
 </style>
 
 </head>
@@ -29,12 +51,22 @@
   <p id="speed">Connecting…</p>
   <p class="small" id="totals"></p>
   <p class="small" id="status"></p>
-  <p><button id="theme" type="button">Dark mode</button></p>
+  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
+  <p id="links" hidden><button id="goFeed" type="button">Live requests</button><br><button id="goChart" type="button">Intelligence vs price</button><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
   <div id="table"><div>
     <p class="small" id="cols"></p>
     <ul id="feed" aria-live="off"></ul>
   </div></div>
   <p class="small" id="more"></p>
+
+  <div id="chartview" hidden>
+    <h2>Intelligence vs price</h2>
+    <p class="small">Intelligence score against the best price on offer on Surplus right now, per 1M tokens, priced on Surplus's measured token mix: 84% cache reads, 14% input, 0.5% cache writes, 1.5% output. The line is the frontier: no model shown is both cheaper and smarter than a model on it. Scores are the Artificial Analysis Intelligence Index, from OpenRouter's public model list.</p>
+    <p class="small" id="chartstatus"></p>
+    <div id="chart"><svg id="plot" role="img"></svg><div id="tip" hidden></div></div>
+    <p class="small">Every model in the chart, smartest first. * marks the frontier.</p>
+    <div id="rowswrap"><ul id="rows"></ul></div>
+  </div>
 
 <script>
 (() => {
@@ -55,6 +87,8 @@
   let history = [];                    // every fill shown so far, newest first
   let rendered = 0;                    // how many of those are currently lines in the page
   const openedAt = Date.now();
+  let view = 'feed';                   // 'feed' or 'chart'
+  let markets = [], marketsAt = 0, marketsTimer = 0;   // the latest full market list, kept for the chart
 
   // ---------- theme ----------
   const root = document.documentElement;
@@ -150,9 +184,12 @@
         active: ms.filter(m => m.requests_24h > 0).length,
         top: ms.filter(m => m.requests_24h > 0).sort((a, b) => b.requests_24h - a.requests_24h).slice(0, BOOK_MODELS).map(m => m.model)
       };
+      markets = ms; marketsAt = Date.now();
       if (first) pollBooks();
+      drawChart();
     } catch (e) { /* totals are optional; the feed keeps running */ }
-    setTimeout(pollMarkets, market ? MARKETS_EVERY_MS : 20000);
+    clearTimeout(marketsTimer);
+    marketsTimer = setTimeout(pollMarkets, !market ? 20000 : view === 'chart' ? CHART_EVERY_MS : MARKETS_EVERY_MS);
   }
 
   async function pollBooks() {
@@ -305,6 +342,229 @@
     }
     $('status').textContent = s;
   }
+
+  // ---------- intelligence vs price chart ----------
+  // Price: the best price on offer for each model right now, weighted by Surplus's measured token mix.
+  // Score: the Artificial Analysis Intelligence Index, read from OpenRouter's public model list.
+  const MIX = { read: 0.84, input: 0.14, write: 0.005, output: 0.015 };
+  const SCORES_URL = 'https://openrouter.ai/api/v1/models';
+  const SCORES_EVERY_MS = 6 * 3600e3;
+  const CHART_EVERY_MS = 60e3;         // how often prices are rechecked while the chart is open
+  let scores = null, scoresAt = 0, scoresError = '', scoresBusy = false;
+  let points = [], geom = null, redrawQueued = false;
+  const norm = s => String(s).toLowerCase().replace(/[._]/g, '-');
+
+  async function loadScores() {
+    if (scoresBusy || (scores && Date.now() - scoresAt < SCORES_EVERY_MS)) return;
+    scoresBusy = true;
+    try {
+      const res = await fetch(SCORES_URL);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const map = new Map();
+      for (const m of (await res.json()).data || []) {
+        const aa = m && m.benchmarks && m.benchmarks.artificial_analysis;
+        const s = aa && aa.intelligence_index;
+        if (typeof s !== 'number' || typeof m.id !== 'string') continue;
+        const [id, variant] = m.id.split(':');           // "maker/model" or "maker/model:variant"
+        const entry = { score: s, name: variant ? String(m.name || id).replace(/\s*\([^)]*\)\s*$/, '') : (m.name || id) };
+        // Surplus names a model either "model" or "maker-model"; the plain entry wins over its variants.
+        for (const k of [norm(id.slice(id.indexOf('/') + 1)), norm(id.replace('/', '-'))])
+          if (!map.has(k) || !variant) map.set(k, entry);
+      }
+      if (!map.size) throw new Error('no scores in the list');
+      scores = map; scoresAt = Date.now(); scoresError = '';
+    } catch (e) { scoresError = e.message; setTimeout(loadScores, 30000); }
+    scoresBusy = false;
+    drawChart();
+  }
+
+  function buildPoints() {
+    const out = [];
+    let unscored = 0;
+    for (const m of markets) {
+      const inp = Number(m.best_input_per_1m) || 0, outp = Number(m.best_output_per_1m) || 0;
+      if (!(inp > 0 && outp > 0)) continue;              // only models priced per token, in and out
+      const s = scores.get(norm(m.model));
+      if (!s) { unscored++; continue; }
+      // A model with no cache price is charged its input price for those tokens.
+      const rd = m.best_cache_read_per_1m != null ? Number(m.best_cache_read_per_1m) : inp;
+      const wr = m.best_cache_write_per_1m != null ? Number(m.best_cache_write_per_1m) : inp;
+      const price = (MIX.read * rd + MIX.input * inp + MIX.write * wr + MIX.output * outp) / 1e6;   // API prices are micro-dollars
+      if (!(price > 0)) continue;
+      out.push({ model: m.model, name: s.name, score: s.score, price, inp: inp / 1e6, outp: outp / 1e6,
+        off: typeof m.best_live_discount_pct === 'number' ? m.best_live_discount_pct : null,
+        sellers: typeof m.num_sellers === 'number' ? m.num_sellers : null });
+    }
+    out.sort((a, b) => a.price - b.price || b.score - a.score);
+    let best = -Infinity;                                // frontier: nothing cheaper is also smarter
+    for (const p of out) {
+      p.front = p.score > best;
+      if (p.front) best = p.score;
+      p.near = best > 0 ? Math.max(0, p.score / best) : 1;   // 1 on the frontier; lower when a cheaper model is much smarter
+    }
+    return { out, unscored };
+  }
+
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, text) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const priceFmt = v => v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(v)))));
+  const tickFmt = e => e >= 0 ? '$' + nf0.format(10 ** e) : '$' + (10 ** e).toFixed(-e);
+  const pctFmt = p => (p > 99 && p < 100 ? p.toFixed(1) : Math.round(p)) + '%';
+
+  function chartStatus(unscored) {
+    let s;
+    if (!scores) s = scoresError ? 'Could not load intelligence scores (' + scoresError + '). Retrying.' : 'Loading intelligence scores…';
+    else if (!markets.length) s = 'Loading prices…';
+    else s = 'Live. Prices checked at ' + clock(marketsAt) + ' and rechecked every minute; scores loaded at ' + clock(scoresAt) + '. ' +
+      points.length + ' models shown. ' + unscored + ' priced models have no intelligence score and are not shown.';
+    $('chartstatus').textContent = s;
+  }
+
+  function drawChart() {
+    if (view !== 'chart') return;
+    const svg = $('plot');
+    hideTip();
+    if (!scores || !markets.length) { points = []; chartStatus(0); return; }
+    const { out, unscored } = buildPoints();
+    points = out;
+    chartStatus(unscored);
+    svg.textContent = '';
+    $('rows').textContent = '';
+    if (!out.length) return;
+
+    const W = Math.max(300, Math.floor($('chart').clientWidth)), H = Math.round(Math.min(560, Math.max(320, W * 0.5)));
+    const L = 34, R = 12, T = 28, B = 40;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('width', W); svg.setAttribute('height', H);
+    const e0 = Math.floor(Math.log10(out[0].price) - 0.1), e1 = Math.ceil(Math.log10(out[out.length - 1].price) + 0.1);
+    const yMax = Math.ceil((Math.max(...out.map(p => p.score)) + 4) / 10) * 10;
+    const X = v => L + (Math.log10(v) - e0) / (e1 - e0) * (W - L - R);
+    const Y = s => T + (1 - s / yMax) * (H - T - B);
+    geom = { X, Y };
+
+    // grid and axes
+    for (let s = 0; s <= yMax; s += 10) {
+      svg.append(el('line', { x1: L, x2: W - R, y1: Y(s), y2: Y(s), class: 'grid' }));
+      svg.append(el('text', { x: L - 6, y: Y(s) + 4, 'text-anchor': 'end' }, s));
+    }
+    const every = Math.ceil((e1 - e0 + 1) * 70 / (W - L - R));
+    for (let e = e0; e <= e1; e++) {
+      const x = X(10 ** e);
+      svg.append(el('line', { x1: x, x2: x, y1: T, y2: H - B, class: 'grid dash' }));
+      if ((e - e0) % every === 0) svg.append(el('text', { x, y: H - B + 16, 'text-anchor': e === e0 ? 'start' : e === e1 ? 'end' : 'middle' }, tickFmt(e)));
+    }
+    svg.append(el('text', { x: L, y: 12 }, 'Intelligence'));
+    svg.append(el('text', { x: W - R, y: H - 6, 'text-anchor': 'end' }, 'Best price per 1M tokens (log scale)'));
+
+    // frontier line: flat until the next smarter model, then a step up
+    const fronts = out.filter(p => p.front);
+    let d = 'M' + X(fronts[0].price) + ',' + Y(fronts[0].score);
+    for (let i = 1; i < fronts.length; i++) d += 'H' + X(fronts[i].price) + 'V' + Y(fronts[i].score);
+    svg.append(el('path', { d: d + 'H' + (W - R), class: 'frontier' }));
+
+    for (const p of out) if (!p.front) svg.append(el('circle', { cx: X(p.price), cy: Y(p.score), r: 3, class: 'dot', 'fill-opacity': (0.1 + 0.7 * p.near ** 2).toFixed(2) }));
+    for (const p of fronts) svg.append(el('circle', { cx: X(p.price), cy: Y(p.score), r: 6, class: 'dot front' }));
+
+    // name the frontier models where there is room; the table below names every model
+    const dotBox = p => ({ x0: X(p.price) - 7, x1: X(p.price) + 7, y0: Y(p.score) - 7, y1: Y(p.score) + 7, of: p });
+    const placed = fronts.map(dotBox);                   // names keep clear of the frontier dots and of each other
+    fronts.forEach((p, i) => placed.push({ x0: X(p.price), x1: i + 1 < fronts.length ? X(fronts[i + 1].price) : W - R, y0: Y(p.score) - 1, y1: Y(p.score) + 1 }));   // and of the line's flat runs
+    const short = W < 700;
+    for (const p of fronts) {
+      const name = short ? p.name.replace(/^[^:]{1,24}:\s*/, '') : p.name;
+      const w = name.length * 7.3, x = X(p.price), y = Y(p.score);
+      const tries = [[x + 2, y - 12, 'start'], [x - 2, y - 12, 'end'], [x - 12, y + 4, 'end'], [x + 12, y + 4, 'start'], [x - 2, y - 27, 'end'], [x + 2, y - 27, 'start'], [x + 10, y + 20, 'start']].slice(0, short ? 4 : 7);   // on a narrow screen a name stays next to its dot or is left out
+      for (const [tx, ty, anchor] of tries) {
+        const box = { x0: anchor === 'start' ? tx : tx - w, x1: anchor === 'start' ? tx + w : tx, y0: ty - 11, y1: ty + 3 };
+        if (box.x0 < L || box.x1 > W - R || box.y0 < 14 || box.y1 > H - B) continue;
+        if (placed.some(b => b.of !== p && box.x0 < b.x1 + 4 && box.x1 > b.x0 - 4 && box.y0 < b.y1 + 2 && box.y1 > b.y0 - 2)) continue;
+        placed.push(box);
+        svg.append(el('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' }, name));
+        break;
+      }
+    }
+    svg.append(el('circle', { id: 'hot', r: 9, class: 'hot', visibility: 'hidden' }));
+    svg.setAttribute('aria-label', 'Scatter chart of intelligence score against best price for ' + out.length + ' models. The table below lists every model.');
+
+    // the same data as text
+    const cols = [['', 2], ['model', 44], ['intelligence', 14], ['price/1M', 13], ['input/1M', 13], ['output/1M', 13], ['best off', 10], ['sellers', 0]];
+    const line = v => v.map((s, i) => (s + '  ').padEnd(cols[i][1])).join('');
+    const frag = document.createDocumentFragment();
+    const head = document.createElement('li'); head.className = 'small'; head.textContent = line(cols.map(c => c[0]));
+    frag.append(head);
+    for (const p of [...out].sort((a, b) => b.score - a.score || a.price - b.price)) {
+      const li = document.createElement('li');
+      li.textContent = line([p.front ? '*' : '', p.name, String(p.score), priceFmt(p.price), priceFmt(p.inp), priceFmt(p.outp), p.off == null ? '' : pctFmt(p.off), p.sellers == null ? '' : String(p.sellers)]);
+      frag.append(li);
+    }
+    $('rows').append(frag);
+  }
+
+  function hideTip() { $('tip').hidden = true; const h = document.getElementById('hot'); if (h) h.setAttribute('visibility', 'hidden'); }
+
+  function showTip(ev) {
+    if (!geom || !points.length) return;
+    const box = $('plot').getBoundingClientRect();
+    const mx = ev.clientX - box.left, my = ev.clientY - box.top;
+    let near = null, best = 28 * 28;                     // the nearest model within 28px of the pointer
+    for (const p of points) {
+      const dx = geom.X(p.price) - mx, dy = geom.Y(p.score) - my, dist = dx * dx + dy * dy;
+      if (dist < best) { best = dist; near = p; }
+    }
+    if (!near) { hideTip(); return; }
+    const px = geom.X(near.price), py = geom.Y(near.score);
+    const h = document.getElementById('hot');
+    h.setAttribute('cx', px); h.setAttribute('cy', py); h.setAttribute('visibility', 'visible');
+    const tip = $('tip');
+    tip.textContent = '';
+    const rows = [near.name + (near.front ? ' (on the frontier)' : ''), 'Intelligence ' + near.score,
+      priceFmt(near.price) + ' per 1M tokens at the usual mix', 'Input ' + priceFmt(near.inp) + ', output ' + priceFmt(near.outp) + ' per 1M'];
+    if (near.off != null) rows.push('Best discount now: ' + pctFmt(near.off) + ' off list');
+    if (near.sellers != null) rows.push(near.sellers + (near.sellers === 1 ? ' seller' : ' sellers'));
+    rows.forEach((t, i) => { const dv = document.createElement(i ? 'div' : 'b'); dv.textContent = t; tip.append(dv); });
+    tip.hidden = false;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    tip.style.left = Math.max(0, Math.min(box.width - tw, px + 14 + tw > box.width ? px - 14 - tw : px + 14)) + 'px';
+    tip.style.top = Math.max(0, py - th - 10 < 0 ? py + 14 : py - th - 10) + 'px';
+  }
+
+  function setView(v) {
+    view = v === 'chart' ? 'chart' : 'feed';
+    const chart = view === 'chart';
+    $('chartview').hidden = !chart;
+    for (const id of ['speed', 'totals', 'status', 'table', 'more']) $(id).hidden = chart;   // the request counts belong to the feed
+    setMenu(false);                                      // picking a page puts the menu away
+    try { window.history.replaceState(null, '', chart ? '#chart' : location.pathname + location.search); } catch (e) {}
+    if (chart) {
+      loadScores();
+      clearTimeout(marketsTimer);                        // from here on prices are rechecked every minute
+      marketsTimer = setTimeout(pollMarkets, Math.max(0, CHART_EVERY_MS - (Date.now() - marketsAt)));
+      drawChart();
+    } else if (started) loadOlder();
+  }
+  function setMenu(open) {             // the links stay out of the way until Menu is clicked
+    $('links').hidden = !open;
+    $('menu').textContent = open ? 'Close menu' : 'Menu';
+    $('menu').setAttribute('aria-expanded', String(open));
+  }
+  $('menu').addEventListener('click', () => setMenu($('links').hidden));
+  $('goFeed').addEventListener('click', () => setView('feed'));
+  $('goChart').addEventListener('click', () => setView('chart'));
+  window.addEventListener('hashchange', () => setView(location.hash === '#chart' ? 'chart' : 'feed'));
+  window.addEventListener('resize', () => {
+    if (redrawQueued) return;
+    redrawQueued = true;
+    requestAnimationFrame(() => { redrawQueued = false; drawChart(); });
+  });
+  $('plot').addEventListener('pointermove', showTip);
+  $('plot').addEventListener('pointerdown', showTip);
+  $('plot').addEventListener('pointerleave', hideTip);
+  if (location.hash === '#chart') setView('chart');
 
   pollFeed(); pollMarkets(); setInterval(tick, 1000); tick();
 })();
