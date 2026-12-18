@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The browser itself refuses to let this page talk to anything but Surplus's API, so the key cannot be sent anywhere else. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.surplusintelligence.ai; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.surplusintelligence.ai; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Surplus playground</title>
 <style>
@@ -45,12 +45,13 @@
   #log { max-width: 110ch; }
   #log .who { color: var(--muted); margin-top: 12px; }
   #log .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log .pic img { display: block; max-width: min(100%, 512px); height: auto; margin: 4px 0; border: 1px solid var(--muted); }
   #log .think { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 </style>
 </head>
 <body>
   <h1>Surplus playground</h1>
-  <p class="wide">Paste your Surplus API key, pick a model and prompt it. The reply appears below as it is written.</p>
+  <p class="wide">Paste your Surplus API key, pick a model and prompt it. A text reply appears below as it is written; an image model returns a picture.</p>
   <p class="small wide">Your key stays in this browser tab and is sent only to api.surplusintelligence.ai. It is forgotten when you close the tab. Not affiliated with Surplus Intelligence.</p>
   <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
   <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
@@ -98,7 +99,8 @@
 
   // ---------- formatting ----------
   const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-  const money = v => v >= 1 ? '$' + v.toFixed(2) : v > 0 ? '$' + v.toFixed(Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(v))))) : '$0';
+  // Two significant figures for small amounts, never fewer than two decimals: $0.03, $0.000037, $12.34.
+  const money = v => v >= 1 ? '$' + v.toFixed(2) : v > 0 ? '$' + v.toFixed(Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(v))))).replace(/(\.\d\d\d*?)0+$/, '$1') : '$0';
 
   // ---------- the key: kept for this tab only ----------
   let key = '';
@@ -138,12 +140,13 @@
 
   // ---------- models ----------
   const models = new Map();            // id -> { name, inPer1m, outPer1m, context }
+  const priceOf = m => m.kind === 'image' && m.perImage ? money(m.perImage) + ' per image' : money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out';
   function showModel() {
     const m = models.get($('model').value.trim());
     if (!models.size) return;
     if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models. Click the box to see them all, or type to search, then pick one.'; return; }
-    $('modelInfo').textContent = m.name + '. Listed price per 1M tokens: ' + money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out.' +
-      (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : '');
+    $('modelInfo').textContent = m.name + '. ' + (m.kind === 'image' ? 'Makes an image from your prompt. Listed price: ' + priceOf(m) + '.'
+      : 'Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
     try { localStorage.setItem('surplusPlayground.model', $('model').value.trim()); } catch (e) {}
   }
   async function loadModels() {
@@ -152,11 +155,13 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const list = ((await res.json()).data || []).filter(m => {
         const a = m && m.architecture || {};
-        return m && typeof m.id === 'string' && (a.input_modalities || []).includes('text') && (a.output_modalities || []).includes('text');
+        const ins = a.input_modalities || [], outs = a.output_modalities || [];   // text models, and image models that need only a prompt
+        return m && typeof m.id === 'string' && ins.includes('text') && (outs.includes('text') ||
+          (outs.includes('image') && !ins.includes('image') && !/edit|image-to-image|img2img|upscal|inpaint|background|remov/i.test(m.id + ' ' + (m.name || ''))));   // editing models need a picture to start from, which this page does not send
       }).sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
       for (const m of list) {
         const p = m.pricing || {};
-        models.set(m.id, { name: m.name || m.id, inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
+        models.set(m.id, { name: m.name || m.id, kind: ((m.architecture || {}).output_modalities || []).includes('text') ? 'text' : 'image', perImage: Number(p.image) || 0, inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
       }
       $('model').placeholder = 'Type to search ' + nf0.format(models.size) + ' models';
       let last = '';
@@ -178,7 +183,7 @@
     shown.forEach(([id, m], i) => {
       const row = document.createElement('div'), price = document.createElement('span');
       row.setAttribute('role', 'option'); row.dataset.i = i; row.textContent = m.name + '  ';
-      price.textContent = id + '  ' + money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out';
+      price.textContent = id + '  ' + (m.kind === 'image' ? 'image  ' : '') + priceOf(m);
       row.append(price); if (i === active) row.className = 'on';
       frag.append(row);
     });
@@ -224,6 +229,64 @@
     $('send').disabled = !!ctrl; $('stop').disabled = !ctrl;
   }
 
+  // An image model takes the prompt alone (no conversation) and answers once, with a picture.
+  const MIME = [['/9j/', 'image/jpeg', 'jpg'], ['iVBOR', 'image/png', 'png'], ['UklGR', 'image/webp', 'webp'], ['R0lGOD', 'image/gif', 'gif']];
+  async function sendImage(text, model) {
+    $('prompt').value = '';
+    line('who', 'you');
+    line('msg', text);
+    line('who', model);
+    const box = line('pic', '');
+    const meta = line('small', 'Making the image…');
+    const ctrl = new AbortController(), started = Date.now();
+    setRunning(ctrl);
+    const timer = setInterval(() => { meta.textContent = 'Making the image… ' + Math.round((Date.now() - started) / 1000) + 's'; }, 1000);
+    let failed = '', stopped = false, shown = 0, cost = null;
+    try {
+      const res = await fetch(BASE + '/images/generations', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, prompt: text, n: 1, response_format: 'b64_json' })
+      });
+      let j = null;
+      try { j = await res.json(); } catch (e) {}
+      if (!res.ok) throw new Error((j && j.error && j.error.message) || 'HTTP ' + res.status);
+      const head = Number(res.headers.get('x-si-buyer-cost-micro'));
+      cost = head > 0 ? head : j && j.usage && typeof j.usage.buyer_cost_micro === 'number' ? j.usage.buyer_cost_micro : null;
+      const follow = nearBottom();
+      for (const d of (j && j.data) || []) {
+        let src = '', ext = 'png';
+        if (typeof d.b64_json === 'string' && d.b64_json) {
+          const kind = MIME.find(k => d.b64_json.startsWith(k[0])) || MIME[1];
+          src = 'data:' + kind[1] + ';base64,' + d.b64_json; ext = kind[2];
+        } else if (typeof d.url === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(d.url)) src = d.url;
+        if (src) {
+          const img = new Image(); img.alt = 'Image made for the prompt: ' + text.slice(0, 200); img.src = src;
+          const save = document.createElement('a'); save.href = src; save.download = 'surplus-image-' + (shown + 1) + '.' + ext; save.textContent = 'Save image';
+          box.append(img, save); shown++;
+        } else if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) {   // this page loads nothing from other sites, so an image held elsewhere is offered as a link
+          const open = document.createElement('a'); open.href = d.url; open.target = '_blank'; open.rel = 'noopener noreferrer'; open.textContent = 'Open the image in a new tab';
+          box.append(open); shown++;
+        }
+      }
+      if (!shown) throw new Error('no image came back');
+      if (follow) setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 50);
+    } catch (e) {
+      if (e.name === 'AbortError') stopped = true; else failed = e.message;
+    }
+    clearInterval(timer);
+    const bits = [];
+    if (failed) bits.push('Failed: ' + failed.replace(/[.\s]+$/, '') + '.');
+    else if (stopped) bits.push('Stopped.');
+    else {
+      if (cost != null) bits.push('Cost ' + money(cost / 1e6) + '.');
+      bits.push(((Date.now() - started) / 1000).toFixed(1) + 's.', 'Each image is made from its prompt alone, not from the conversation.');
+    }
+    meta.textContent = bits.join(' ');
+    if (failed || stopped) { box.remove(); $('prompt').value = text; }   // give the prompt back to try again
+    setRunning(null);
+  }
+
   async function send() {
     if (running) return;
     const text = $('prompt').value.trim(), model = $('model').value.trim();
@@ -231,6 +294,7 @@
     if (!model) { $('hint').textContent = 'Pick a model first.'; $('model').focus(); return; }
     if (!text) { $('hint').textContent = 'Type a prompt first.'; $('prompt').focus(); return; }
     $('hint').textContent = ''; $('empty').hidden = true;
+    if ((models.get(model) || {}).kind === 'image') return sendImage(text, model);
     messages.push({ role: 'user', content: text });
     $('prompt').value = '';
     line('who', 'you');

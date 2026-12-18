@@ -8,6 +8,6 @@ The "Intelligence vs price" link in the menu (or `index.html#chart`) switches to
 
 `migration.html` is the SURPLUS V1 to V2 migration tracker in the same plain style. It reads the Base blockchain through public RPC endpoints and Surplus's public migration config, and loads deposit history from `history.json`, which the scheduled GitHub Action (`update-history.mjs`, every 30 minutes) keeps up to date; anything newer is read from the chain. It is read-only and never asks for a wallet.
 
-`playground.html` is a small playground: paste a Surplus API key, pick a model from Surplus's model list and prompt it, with the reply streamed in and its tokens and cost shown. The key is kept for the browser tab only and is sent only to `api.surplusintelligence.ai`.
+`playground.html` is a small playground: paste a Surplus API key, pick a model from Surplus's model list and prompt it, with the reply streamed in and its tokens and cost shown. Image models return a picture instead. The key is kept for the browser tab only and is sent only to `api.surplusintelligence.ai`.
 
 Everything runs in the visitor's browser; there is no server. Open `index.html` from any static host.
