@@ -27,6 +27,8 @@
   .gap { margin-top: 12px; }
 
   label { display: block; color: var(--muted); margin-top: 12px; }
+  #kinds { margin-bottom: 2px; }
+  #kinds button:disabled { color: var(--text); }
   input, textarea { display: block; box-sizing: border-box; width: 100%; max-width: 110ch; margin: 0; padding: 4px 6px; font: inherit;
     color: var(--text); background: var(--bg); border: 1px solid var(--muted); border-radius: 0; }
   textarea { min-height: 7.5em; resize: vertical; }
@@ -64,6 +66,7 @@
   <p id="keyLinks" hidden><button id="reveal" type="button" aria-pressed="false">Show key</button> · <button id="forget" type="button">Forget this key</button></p>
 
   <label for="model">Model</label>
+  <p id="kinds" role="group" aria-label="Kind of model"><button type="button" data-kind="" disabled aria-pressed="true">All</button> · <button type="button" data-kind="text" aria-pressed="false">Text</button> · <button type="button" data-kind="image" aria-pressed="false">Image</button> · <button type="button" data-kind="speech" aria-pressed="false">Speech</button> · <button type="button" data-kind="music" aria-pressed="false">Music</button> · <button type="button" data-kind="video" aria-pressed="false">Video</button></p>
   <input id="model" role="combobox" aria-expanded="false" aria-controls="modelList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Loading models…">
   <div id="modelList" role="listbox" hidden></div>
   <p class="small" id="modelInfo"></p>
@@ -182,7 +185,7 @@
     const m = models.get($('model').value.trim());
     showEffort($('model').value.trim(), m);
     if (!models.size) return;
-    if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models' + (ranked ? ', busiest on Surplus in the last 24 hours first' : '') + '. Click the box to see them all, or type to search, then pick one.'; return; }
+    if (!m) { $('modelInfo').textContent = nf0.format(only ? [...models.values()].filter(x => x.kind === only).length : models.size) + (only ? ' ' + only : '') + ' models' + (ranked ? ', busiest on Surplus in the last 24 hours first' : '') + '. Click the box to see them all, or type to search, then pick one.'; return; }
     $('modelInfo').textContent = m.name + '. ' + (m.kind !== 'text' ? MAKES[m.kind] + ' Listed price: ' + priceOf(m) + '.'
       : 'Text model' + (m.tools ? '; ask it for a picture or for speech and it hands that to ' + helperFor('image') + ' or ' + helperFor('speech') : '; for a picture, pick a model marked "image"') +
         '. Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
@@ -200,11 +203,12 @@
           efforts: kind === 'text' && m.reasoning && Array.isArray(m.reasoning.supported_efforts) ? m.reasoning.supported_efforts.map(String) : [], effort: String((m.reasoning && m.reasoning.default_effort) || ''),
           unit: Number(p.image) || 0, per: String(p.media_unit || ''), inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
       }
-      $('model').placeholder = 'Type to search ' + nf0.format(models.size) + ' models';
       let last = '';
       try { last = localStorage.getItem('surplusPlayground.model') || ''; } catch (e) {}
       if (!$('model').value && models.has(last)) $('model').value = last;
-      showModel();
+      let kind = '';
+      try { kind = sessionStorage.getItem('surplusPlayground.kind') || ''; } catch (e) {}
+      setKind(['text', 'image', 'speech', 'music', 'video'].includes(kind) ? kind : '');
       loadDemand();
     } catch (e) {
       $('model').placeholder = 'Type a model name';
@@ -212,10 +216,27 @@
     }
   }
   // The dropdown: click the box to see every model, type to narrow it, click or press Enter to pick.
-  let shown = [], active = -1, ranked = false;
+  let shown = [], active = -1, ranked = false, only = '';
+  // The switch above the box: show one kind of model, or all of them. The chosen one is plain text, the rest are links.
+  function setKind(k) {
+    only = k;
+    for (const b of $('kinds').children) { const on = b.dataset.kind === k; b.disabled = on; b.setAttribute('aria-pressed', String(on)); }
+    const n = k ? [...models.values()].filter(m => m.kind === k).length : models.size;
+    if (models.size) $('model').placeholder = 'Type to search ' + nf0.format(n) + (k ? ' ' + k : '') + ' models';
+    const cur = models.get($('model').value.trim());
+    if (k && cur && cur.kind !== k) { $('model').value = ''; }      // the model in the box is not of this kind, so clear it
+    showModel();
+    try { sessionStorage.setItem('surplusPlayground.kind', k); } catch (e) {}
+  }
+  $('kinds').addEventListener('click', e => {
+    const b = e.target.closest('button[data-kind]');
+    if (!b) return;
+    setKind(b.dataset.kind);
+    $('model').focus(); openList(false);
+  });
   function openList(filter) {
     const words = (filter ? $('model').value : '').toLowerCase().split(/\s+/).filter(Boolean);
-    shown = [...models].filter(([id, m]) => { const hay = (id + ' ' + m.name + ' ' + m.kind).toLowerCase(); return words.every(w => hay.includes(w)); });
+    shown = [...models].filter(([id, m]) => { if (only && m.kind !== only) return false; const hay = (id + ' ' + m.name + ' ' + m.kind).toLowerCase(); return words.every(w => hay.includes(w)); });
     active = shown.length && words.length ? 0 : -1;
     const frag = document.createDocumentFragment();
     shown.forEach(([id, m], i) => {
@@ -225,7 +246,7 @@
       row.append(price); if (i === active) row.className = 'on';
       frag.append(row);
     });
-    if (!shown.length) { const none = document.createElement('p'); none.textContent = models.size ? 'No model matches that.' : 'The model list has not loaded.'; frag.append(none); }
+    if (!shown.length) { const none = document.createElement('p'); none.textContent = models.size ? 'No ' + (only ? only + ' ' : '') + 'model matches that.' : 'The model list has not loaded.'; frag.append(none); }
     $('modelList').replaceChildren(frag);
     $('modelList').hidden = false; $('modelList').scrollTop = 0;
     $('model').setAttribute('aria-expanded', 'true');
