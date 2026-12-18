@@ -163,7 +163,7 @@
 
   <h2>Largest depositors</h2>
   <div class="scroll"><table class="hist">
-    <thead><tr><th class="n">#</th><th>Wallet</th><th class="n">Net deposited (V1)</th><th>Share of supply</th></tr></thead>
+    <thead><tr><th class="n">#</th><th>Wallet</th><th class="n">Net deposited (V1)</th><th class="n">Share of supply</th></tr></thead>
     <tbody id="board"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
   </table></div>
 
@@ -498,14 +498,12 @@
   function renderBoard() {
     const top = D.holders.slice(0, 10), board = $('board'), frag = document.createDocumentFragment();
     if (!top.length) { const tr = el('tr'); const td = el('td', 'muted', 'Loading…'); td.colSpan = 4; tr.appendChild(td); frag.appendChild(tr); }
-    const max = top.length ? top[0][1] : 1;
     top.forEach(([a, v], i) => {
       const tr = el('tr'); tr.title = a;
       tr.appendChild(el('td', 'n', String(i + 1)));
       const who = el('td', 'mono'); who.appendChild(link(SCAN + '/address/' + a, short(a))); tr.appendChild(who);
       tr.appendChild(el('td', 'n', nf(Math.round(v))));
-      const sh = el('td', 'ascii'); sh.appendChild(asciiBar(v / max, 20, atLeastOne));   // scaled to the largest depositor
-      sh.append(S.supply ? '  ' + nf(v / S.supply * 100, 2) + '%' : ''); tr.appendChild(sh);
+      tr.appendChild(el('td', 'n', S.supply ? nf(v / S.supply * 100, 2) + '%' : ''));
       frag.appendChild(tr);
     });
     board.replaceChildren(frag);

@@ -271,7 +271,7 @@
 
   // ---------- the scrolling feed ----------
   // Column order chosen by the owner: the request and its cost first, then the extra detail.
-  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['paid', 11], ['in', 11], ['out', 9], ['off', 13], ['~time', 9], ['trusted', 9], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['sellers', 9], ['wait', 0]];
+  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['paid', 11], ['in', 11], ['out', 9], ['off', 8], ['~time', 9], ['trusted', 9], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['sellers', 9], ['wait', 0]];
   $('cols').textContent = COLS.map(([n, w]) => (n + '  ').padEnd(w)).join('');
 
   function lineFor(f) {
@@ -282,7 +282,7 @@
     if (list == null && r && (r.din || r.dout)) list = (f.inTok * r.din + f.outTok * r.dout) / 1e6;
     const pct = list > 0 ? (1 - f.cost / list) * 100 : null;
     // The discount, then a 5-cell bar of it: "98%   #####", "46%   ##...".
-    const off = pct == null ? '' : ((pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%').padEnd(5) + ' ' + barText(pct / 100, 5);
+    const off = pct == null ? '' : (pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%';
     const saved = list > 0 && list >= f.cost ? usd(list - f.cost) : '';
     // How this request's discount compares with the best discount on offer for the model right now, in percentage points.
     const gap = pct != null && r && r.bestOff != null ? Math.round(pct - r.bestOff) : null;
@@ -586,15 +586,14 @@
     svg.setAttribute('aria-label', 'Scatter chart of intelligence score against best price for ' + out.length + ' models. The table below lists every model.');
 
     // the same data as text
-    const topScore = Math.max(...out.map(p => p.score));   // the intelligence bar is scaled to the smartest model
-    const cols = [['', 2], ['model', 44], ['intelligence', 18], ['price/1M', 13], ['input/1M', 13], ['output/1M', 13], ['best off', 10], ['sellers', 0]];
+    const cols = [['', 2], ['model', 44], ['intelligence', 14], ['price/1M', 13], ['input/1M', 13], ['output/1M', 13], ['best off', 10], ['sellers', 0]];
     const line = v => v.map((s, i) => (s + '  ').padEnd(cols[i][1])).join('');
     const frag = document.createDocumentFragment();
     const head = document.createElement('li'); head.className = 'small'; head.textContent = line(cols.map(c => c[0]));
     frag.append(head);
     for (const p of [...out].sort((a, b) => b.score - a.score || a.price - b.price)) {
       const li = document.createElement('li');
-      li.textContent = line([p.front ? '*' : '', p.name, String(p.score).padEnd(5) + ' ' + barText(topScore > 0 ? p.score / topScore : 0, 10), priceFmt(p.price), priceFmt(p.inp), priceFmt(p.outp), p.off == null ? '' : pctFmt(p.off), p.sellers == null ? '' : String(p.sellers)]);
+      li.textContent = line([p.front ? '*' : '', p.name, String(p.score), priceFmt(p.price), priceFmt(p.inp), priceFmt(p.outp), p.off == null ? '' : pctFmt(p.off), p.sellers == null ? '' : String(p.sellers)]);
       frag.append(li);
     }
     $('rows').append(frag);
