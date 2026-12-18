@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The browser itself refuses to let this page talk to anything but Surplus's API, so the key cannot be sent anywhere else. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.surplusintelligence.ai; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.surplusintelligence.ai; img-src data: blob:; media-src blob: https:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Surplus playground</title>
 <style>
@@ -42,18 +42,20 @@
   #modelList div.on span { color: var(--bg); }
   #modelList p { padding: 3px 6px; color: var(--muted); }
 
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--muted); border-radius: 0; padding: 2px 4px; max-width: 100%; }
   #log { max-width: 110ch; }
   #log .who { color: var(--muted); margin-top: 12px; }
   #log .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
-  #log .pic img { display: block; max-width: min(100%, 512px); height: auto; margin: 4px 0; border: 1px solid var(--muted); }
+  #log .pic img, #log .pic video { display: block; max-width: min(100%, 512px); height: auto; margin: 4px 0; border: 1px solid var(--muted); }
+  #log .pic audio { display: block; width: min(100%, 512px); margin: 4px 0; }
   #log .think { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 </style>
 </head>
 <body>
   <h1>Surplus playground</h1>
-  <p class="wide">Paste your Surplus API key, pick a model and prompt it. A text reply appears below as it is written; an image model returns a picture.</p>
+  <p class="wide">Paste your Surplus API key, pick a model and prompt it. Text appears below as it is written. Image, speech, music and video models return a file you can play and save.</p>
   <p class="small wide">Your key stays in this browser tab and is sent only to api.surplusintelligence.ai. It is forgotten when you close the tab. Not affiliated with Surplus Intelligence.</p>
-  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
+  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button> · <a href="playground-docs.html">Docs</a></p>
   <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
 
   <label for="key">Surplus API key</label>
@@ -65,6 +67,7 @@
   <input id="model" role="combobox" aria-expanded="false" aria-controls="modelList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Loading models…">
   <div id="modelList" role="listbox" hidden></div>
   <p class="small" id="modelInfo"></p>
+  <p class="small" id="effortRow" hidden><label for="effort">Thinking</label> <select id="effort"></select></p>
 
   <label for="prompt">Prompt</label>
   <textarea id="prompt" placeholder="Ask something"></textarea>
@@ -132,6 +135,15 @@
     } catch (e) { text = 'Key saved for this tab. The balance could not be read (' + e.message + ').'; }
     if (mine === keyCheck) $('keyStatus').textContent = text;
   }
+  async function refreshBalance() {     // after a paid request, show what is left
+    const mine = keyCheck;
+    try {
+      const res = await fetch(BASE + '/payments/balance', { headers: { Authorization: 'Bearer ' + key } });
+      if (!res.ok) return;
+      const micro = Number((await res.json()).credit_balance_usdc);
+      if (mine === keyCheck && Number.isFinite(micro)) $('keyStatus').textContent = 'Key accepted. Credit balance: ' + money(micro / 1e6) + '. Ready to prompt.';
+    } catch (e) {}
+  }
   let keyTimer = 0;
   $('key').addEventListener('input', () => { clearTimeout(keyTimer); keyTimer = setTimeout(() => useKey($('key').value), 500); });
   $('reveal').addEventListener('click', () => showKey($('key').type === 'password'));
@@ -140,28 +152,53 @@
 
   // ---------- models ----------
   const models = new Map();            // id -> { name, inPer1m, outPer1m, context }
-  const priceOf = m => m.kind === 'image' && m.perImage ? money(m.perImage) + ' per image' : money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out';
+  // Which kind of model this is, or '' when this page cannot use it (it needs a file to start from, or does not answer a prompt).
+  function kindOf(m) {
+    const a = m.architecture || {}, ins = a.input_modalities || [], outs = a.output_modalities || [], sp = m.supported_parameters || [];
+    if (!ins.includes('text')) return '';
+    if (outs.includes('text')) return 'text';
+    if (ins.length > 1) return '';
+    const label = m.id + ' ' + (m.name || '');
+    if (outs.includes('image')) return /edit|image-to-image|img2img|upscal|inpaint|background|remov/i.test(label) ? '' : 'image';
+    if (outs.includes('audio')) return 'speech';
+    if (outs.includes('music')) return sp.includes('speech-to-speech') ? '' : 'music';
+    if (outs.includes('video')) return sp.includes('video-upscale') || sp.includes('video-to-video') ? '' : 'video';
+    return '';
+  }
+  const UNIT = { job: 'job', second: 'second of output', '1K characters': '1,000 characters', image: 'image' };
+  const priceOf = m => m.kind !== 'text' && m.unit ? money(m.unit) + ' per ' + (UNIT[m.per] || m.per || 'image') : money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out';
+  const MAKES = { image: 'Makes an image from your prompt.', speech: 'Reads your text aloud.', music: 'Makes audio from your prompt; this takes a minute or more.', video: 'Makes a video from your prompt; this takes a few minutes and costs more than text or images.' };
+  let effortFor = '';
+  function showEffort(id, m) {          // models that can think harder or less get a choice; the rest get none
+    const has = !!(m && m.efforts.length);
+    $('effortRow').hidden = !has;
+    if (!has) { effortFor = ''; return; }
+    if (effortFor === id) return;
+    effortFor = id;
+    const opts = [['', 'Model default' + (m.effort ? ' (' + m.effort + ')' : '')]].concat(m.efforts.map(e => [e, e === 'none' ? 'none (no thinking)' : e]));
+    $('effort').replaceChildren(...opts.map(([v, label]) => { const o = document.createElement('option'); o.value = v; o.textContent = label; return o; }));
+  }
   function showModel() {
     const m = models.get($('model').value.trim());
+    showEffort($('model').value.trim(), m);
     if (!models.size) return;
     if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models' + (ranked ? ', busiest on Surplus in the last 24 hours first' : '') + '. Click the box to see them all, or type to search, then pick one.'; return; }
-    $('modelInfo').textContent = m.name + '. ' + (m.kind === 'image' ? 'Makes an image from your prompt. Listed price: ' + priceOf(m) + '.'
-      : 'Surplus lists it as a text model; for a picture, pick one marked "image". Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
+    $('modelInfo').textContent = m.name + '. ' + (m.kind !== 'text' ? MAKES[m.kind] + ' Listed price: ' + priceOf(m) + '.'
+      : 'Text model' + (m.tools ? '; ask it for a picture or for speech and it hands that to ' + helperFor('image') + ' or ' + helperFor('speech') : '; for a picture, pick a model marked "image"') +
+        '. Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
     try { localStorage.setItem('surplusPlayground.model', $('model').value.trim()); } catch (e) {}
   }
   async function loadModels() {
     try {
       const res = await fetch(BASE + '/models');
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const list = ((await res.json()).data || []).filter(m => {
-        const a = m && m.architecture || {};
-        const ins = a.input_modalities || [], outs = a.output_modalities || [];   // text models, and image models that need only a prompt
-        return m && typeof m.id === 'string' && ins.includes('text') && (outs.includes('text') ||
-          (outs.includes('image') && !ins.includes('image') && !/edit|image-to-image|img2img|upscal|inpaint|background|remov/i.test(m.id + ' ' + (m.name || ''))));   // editing models need a picture to start from, which this page does not send
-      }).sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+      const list = ((await res.json()).data || []).filter(m => m && typeof m.id === 'string' && kindOf(m))
+        .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
       for (const m of list) {
-        const p = m.pricing || {};
-        models.set(m.id, { name: m.name || m.id, kind: ((m.architecture || {}).output_modalities || []).includes('text') ? 'text' : 'image', perImage: Number(p.image) || 0, inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
+        const p = m.pricing || {}, kind = kindOf(m);
+        models.set(m.id, { name: m.name || m.id, kind, tools: kind === 'text' && (m.supported_parameters || []).includes('tools'),
+          efforts: kind === 'text' && m.reasoning && Array.isArray(m.reasoning.supported_efforts) ? m.reasoning.supported_efforts.map(String) : [], effort: String((m.reasoning && m.reasoning.default_effort) || ''),
+          unit: Number(p.image) || 0, per: String(p.media_unit || ''), inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
       }
       $('model').placeholder = 'Type to search ' + nf0.format(models.size) + ' models';
       let last = '';
@@ -178,13 +215,13 @@
   let shown = [], active = -1, ranked = false;
   function openList(filter) {
     const words = (filter ? $('model').value : '').toLowerCase().split(/\s+/).filter(Boolean);
-    shown = [...models].filter(([id, m]) => { const hay = (id + ' ' + m.name).toLowerCase(); return words.every(w => hay.includes(w)); });
+    shown = [...models].filter(([id, m]) => { const hay = (id + ' ' + m.name + ' ' + m.kind).toLowerCase(); return words.every(w => hay.includes(w)); });
     active = shown.length && words.length ? 0 : -1;
     const frag = document.createDocumentFragment();
     shown.forEach(([id, m], i) => {
       const row = document.createElement('div'), price = document.createElement('span');
       row.setAttribute('role', 'option'); row.dataset.i = i; row.textContent = m.name + '  ';
-      price.textContent = id + '  ' + (m.kind === 'image' ? 'image  ' : '') + priceOf(m) + (m.req ? '  ' + busy(m.req) + ' requests in 24h' : '');
+      price.textContent = id + '  ' + (m.kind !== 'text' ? m.kind + '  ' : '') + priceOf(m) + (m.req ? '  ' + busy(m.req) + ' requests in 24h' : '');
       row.append(price); if (i === active) row.className = 'on';
       frag.append(row);
     });
@@ -268,62 +305,228 @@
     $('send').disabled = !!ctrl; $('stop').disabled = !ctrl;
   }
 
-  // An image model takes the prompt alone (no conversation) and answers once, with a picture.
-  const MIME = [['/9j/', 'image/jpeg', 'jpg'], ['iVBOR', 'image/png', 'png'], ['UklGR', 'image/webp', 'webp'], ['R0lGOD', 'image/gif', 'gif']];
-  async function sendImage(text, model) {
-    $('prompt').value = '';
-    line('who', 'you');
-    line('msg', text);
-    line('who', model);
-    const box = line('pic', '');
-    const meta = line('small', 'Making the image…');
+  // ---------- what each kind of model needs ----------
+  // Surplus serves each kind of model from its own address. The page picks it from the model's listing, so you never have to.
+  //   text   -> /chat/completions     (streamed words)
+  //   image  -> /images/generations   (one request, the picture comes back in the answer)
+  //   speech -> /audio/speech         (one request, the sound comes back in the answer)
+  //   music, video -> /music/generations, /video/generations (a job: start it, ask how it is going, then fetch the file)
+  const LIMIT = { image: 4000, speech: 4096, music: 2000, video: 2000 };   // Surplus's ceilings on prompt length, in characters
+  const NOUN = { image: 'image', speech: 'speech', music: 'audio', video: 'video' };
+  const sleep = (ms, signal) => new Promise((res, rej) => {
+    const t = setTimeout(res, ms);
+    signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('stopped', 'AbortError')); }, { once: true });
+  });
+  // Surplus's refusals, in words a person can act on.
+  function problem(status, j) {
+    const e = (j && j.error) || {}, code = String(e.code || e.type || ''), msg = typeof e.message === 'string' && e.message ? e.message : 'HTTP ' + status;
+    if (status === 401 || status === 403) return 'Surplus did not accept this key. Check it and paste it again';
+    if (status === 402) return 'Not enough credit on this key for this request. Add credit on Surplus, or pick a cheaper model (' + msg.replace(/[.\s]+$/, '') + ')';
+    if (status === 429) return 'Too many requests at once. Wait a moment and send again';
+    if (code === 'no_sellers_for_model') return 'Nobody on Surplus is serving this model right now. Pick another model';
+    if (status === 503) return 'No seller for this model is available right now. Try again in a moment, or pick another model';
+    return msg;
+  }
+  async function post(path, body, signal, extra) {
+    const res = await fetch(BASE + path, { method: 'POST', signal, headers: Object.assign({ Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, extra || {}), body: JSON.stringify(body) });
+    return res;
+  }
+  async function refuse(res) { let j = null; try { j = await res.json(); } catch (e) {} throw new Error(problem(res.status, j)); }
+  const costOf = (res, j) => {
+    const head = Number(res.headers.get('x-si-buyer-cost-micro'));
+    return head > 0 ? head : j && j.usage && Number(j.usage.buyer_cost_micro) > 0 ? Number(j.usage.buyer_cost_micro) : 0;
+  };
+
+  // Put a picture, a sound or a video in the conversation, with a link to save it.
+  let saved = 0;
+  function addMedia(box, kind, src, ext, about, remote) {
+    let el;
+    if (kind === 'image') { el = new Image(); el.alt = about; }
+    else { el = document.createElement(kind === 'video' ? 'video' : 'audio'); el.controls = true; el.preload = 'metadata'; if (kind === 'video') el.playsInline = true; el.setAttribute('aria-label', about); }
+    el.src = src;
+    const save = document.createElement('a');
+    save.href = src; save.download = 'surplus-' + NOUN[kind] + '-' + (++saved) + '.' + ext; save.textContent = 'Save ' + NOUN[kind];
+    if (remote) { save.target = '_blank'; save.rel = 'noopener noreferrer'; save.textContent = 'Open the ' + NOUN[kind] + ' file to save it (the link works for about 15 minutes)'; }
+    box.append(el, save);
+  }
+  function addLink(box, url, words) {     // this page loads nothing from other sites, so a file held elsewhere is offered as a link
+    const open = document.createElement('a'); open.href = url; open.target = '_blank'; open.rel = 'noopener noreferrer'; open.textContent = words;
+    box.append(open);
+  }
+  const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/aac': 'aac', 'audio/mp4': 'm4a', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+  const MIME = [['/9j/', 'image/jpeg'], ['iVBOR', 'image/png'], ['UklGR', 'image/webp'], ['R0lGOD', 'image/gif']];
+
+  // One picture from one prompt. Returns how many were shown and what it cost.
+  async function makeImage(prompt, model, signal, box) {
+    const res = await post('/images/generations', { model, prompt, n: 1, response_format: 'b64_json' }, signal);
+    if (!res.ok) await refuse(res);
+    const j = await res.json();
+    let shown = 0;
+    for (const d of (j && j.data) || []) {
+      let src = '';
+      if (typeof d.b64_json === 'string' && d.b64_json) src = 'data:' + (MIME.find(k => d.b64_json.startsWith(k[0])) || MIME[1])[1] + ';base64,' + d.b64_json;
+      else if (typeof d.url === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(d.url)) src = d.url;
+      if (src) { addMedia(box, 'image', src, EXT[src.slice(5, src.indexOf(';'))] || 'png', 'Image made for the prompt: ' + prompt.slice(0, 200)); shown++; }
+      else if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) { addLink(box, d.url, 'Open the image in a new tab'); shown++; }
+    }
+    if (!shown) throw new Error('no image came back');
+    return costOf(res, j);
+  }
+  // Text read aloud. The sound comes straight back as a file.
+  async function makeSpeech(input, model, signal, box) {
+    const res = await post('/audio/speech', { model, input, response_format: 'mp3' }, signal);
+    if (!res.ok) await refuse(res);
+    const blob = await res.blob();
+    if (!blob.size) throw new Error('no sound came back');
+    const type = (blob.type || 'audio/mpeg').split(';')[0];
+    addMedia(box, 'speech', URL.createObjectURL(blob), EXT[type] || 'mp3', 'Speech made from the text: ' + input.slice(0, 200));
+    return costOf(res, null);
+  }
+
+  // The turn every non-text model shares: your prompt, the model's name, a box for the result and a status line.
+  function mediaTurn(text, model, waiting) {
+    line('who', 'you'); line('msg', text); line('who', model);
+    const box = line('pic', ''), meta = line('small', waiting + '…');
     const ctrl = new AbortController(), started = Date.now();
     setRunning(ctrl);
-    const timer = setInterval(() => { meta.textContent = 'Making the image… ' + Math.round((Date.now() - started) / 1000) + 's'; }, 1000);
-    let failed = '', stopped = false, shown = 0, cost = null;
+    let note = '';
+    const tick = () => { meta.textContent = waiting + '… ' + Math.round((Date.now() - started) / 1000) + 's' + (note ? '. ' + note : ''); };
+    const timer = setInterval(tick, 1000);
+    stick = nearBottom();
+    return {
+      box, ctrl, signal: ctrl.signal,
+      say(s) { note = s; tick(); },
+      end(result, text) {            // result: { cost } on success, { failed } or { stopped } otherwise
+        clearInterval(timer);
+        const bits = [];
+        if (result.failed) bits.push('Failed: ' + result.failed.replace(/[.\s]+$/, '') + '.');
+        else if (result.stopped) bits.push(result.stopped);
+        else {
+          if (result.cost > 0) bits.push('Cost ' + money(result.cost / 1e6) + '.');
+          bits.push(((Date.now() - started) / 1000).toFixed(1) + 's.', 'Made from this prompt alone, not from the conversation.');
+        }
+        meta.textContent = bits.join(' ');
+        if (result.failed || result.stopped) { box.remove(); if (text && !$('prompt').value) $('prompt').value = text; }   // give the prompt back to try again
+        else if (stick) setTimeout(toBottom, 60);
+        setRunning(null);
+        if (!result.failed) refreshBalance();
+      }
+    };
+  }
+  async function sendSimple(text, model, kind) {
+    $('prompt').value = '';
+    const t = mediaTurn(text, model, kind === 'image' ? 'Making the image' : 'Making the speech');
+    try { t.end({ cost: await (kind === 'image' ? makeImage : makeSpeech)(text, model, t.signal, t.box) }); }
+    catch (e) { t.end(e.name === 'AbortError' ? { stopped: 'Stopped.' } : { failed: e.message }, text); }
+  }
+
+  // Music and video are jobs: Surplus takes the request, works on it for a while, and the page keeps asking until the file is ready.
+  // The job is remembered for this tab, so a reload picks it up again instead of losing something you have paid for.
+  const JOB = 'surplusPlayground.job';
+  const micro = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  async function sendJob(text, model, kind, job) {
+    $('prompt').value = '';
+    const path = kind === 'video' ? '/video/generations' : '/music/generations';
+    const t = mediaTurn(text, model, kind === 'video' ? 'Making the video' : 'Making the audio');
+    let cancel = false;
     try {
-      const res = await fetch(BASE + '/images/generations', {
-        method: 'POST', signal: ctrl.signal,
-        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, prompt: text, n: 1, response_format: 'b64_json' })
-      });
-      let j = null;
-      try { j = await res.json(); } catch (e) {}
-      if (!res.ok) throw new Error((j && j.error && j.error.message) || 'HTTP ' + res.status);
-      const head = Number(res.headers.get('x-si-buyer-cost-micro'));
-      cost = head > 0 ? head : j && j.usage && typeof j.usage.buyer_cost_micro === 'number' ? j.usage.buyer_cost_micro : null;
-      const follow = nearBottom();
-      for (const d of (j && j.data) || []) {
-        let src = '', ext = 'png';
-        if (typeof d.b64_json === 'string' && d.b64_json) {
-          const kind = MIME.find(k => d.b64_json.startsWith(k[0])) || MIME[1];
-          src = 'data:' + kind[1] + ';base64,' + d.b64_json; ext = kind[2];
-        } else if (typeof d.url === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(d.url)) src = d.url;
-        if (src) {
-          const img = new Image(); img.alt = 'Image made for the prompt: ' + text.slice(0, 200); img.src = src;
-          const save = document.createElement('a'); save.href = src; save.download = 'surplus-image-' + (shown + 1) + '.' + ext; save.textContent = 'Save image';
-          box.append(img, save); shown++;
-        } else if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) {   // this page loads nothing from other sites, so an image held elsewhere is offered as a link
-          const open = document.createElement('a'); open.href = d.url; open.target = '_blank'; open.rel = 'noopener noreferrer'; open.textContent = 'Open the image in a new tab';
-          box.append(open); shown++;
+      if (!job) {
+        const res = await post(path, { model, prompt: text }, t.signal, { 'Idempotency-Key': (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()) });
+        if (!res.ok) await refuse(res);
+        const j = await res.json();
+        if (!j || !j.id) throw new Error('Surplus did not start the job');
+        job = { id: String(j.id), token: typeof j.job_token === 'string' ? j.job_token : '', text, model, kind, est: micro(j.estimated_cost_usdc), max: micro(j.max_cost_usdc) };
+        try { sessionStorage.setItem(JOB, JSON.stringify(job)); } catch (e) {}
+      }
+      cancel = true;
+      const auth = job.token ? { 'X-Job-Token': job.token } : { Authorization: 'Bearer ' + key };
+      const price = job.est ? 'Estimated cost ' + money(job.est / 1e6) + (job.max ? ', at most ' + money(job.max / 1e6) : '') + '. ' : '';
+      t.say(price + 'This can take a few minutes; keep the tab open');
+      let wait = 2000, misses = 0, done = null;
+      while (!done) {
+        await sleep(wait, t.signal);
+        wait = Math.min(10000, wait + 2000);
+        let j = null;
+        try {
+          const res = await fetch(BASE + path + '/' + encodeURIComponent(job.id), { signal: t.signal, headers: auth });
+          if (res.status === 404) throw Object.assign(new Error('Surplus no longer has this job'), { fatal: true });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          j = await res.json(); misses = 0;
+        } catch (e) {
+          if (e.name === 'AbortError' || e.fatal || ++misses >= 6) throw e;      // a dropped connection is retried, not treated as a failure
+          continue;
+        }
+        const pct = typeof j.progress === 'number' && j.progress > 0 && j.progress < 1 ? ' ' + Math.round(j.progress * 100) + '%' : '';
+        t.say(price + 'Status: ' + String(j.status || 'waiting') + pct + '. This can take a few minutes; keep the tab open');
+        if (['succeeded', 'completed', 'failed', 'canceled', 'cancelled', 'expired'].includes(j.status)) done = j;
+      }
+      cancel = false;
+      try { sessionStorage.removeItem(JOB); } catch (e) {}
+      if (done.status !== 'succeeded' && done.status !== 'completed') {
+        const why = done.error && typeof done.error.message === 'string' ? done.error.message : 'the job ' + done.status;
+        throw new Error(why + ' (you are not charged for a job that fails)');
+      }
+      t.say('Fetching the file');
+      let shown = 0;
+      for (const r of done.results || []) {
+        if (!r || typeof r.url !== 'string' || !/^https:\/\//.test(r.url)) continue;
+        const ours = r.url.startsWith('https://api.surplusintelligence.ai/');
+        const about = (kind === 'video' ? 'Video' : 'Audio') + ' made for the prompt: ' + text.slice(0, 200);
+        if (typeof r.presigned_url === 'string' && /^https:\/\//.test(r.presigned_url)) {     // a short-lived address the player can load directly
+          const type = String(r.content_type || '').split(';')[0];
+          addMedia(t.box, type.startsWith('video/') || kind === 'video' ? 'video' : 'music', r.presigned_url, EXT[type] || (kind === 'video' ? 'mp4' : 'mp3'), about, true);
+          shown++; continue;
+        }
+        try {
+          if (!ours) throw new Error('held elsewhere');
+          const res = await fetch(r.url, { signal: t.signal, headers: auth });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const blob = await res.blob();
+          const type = (blob.type || r.content_type || '').split(';')[0];
+          const as = type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? (kind === 'video' ? 'video' : 'music') : type.startsWith('image/') ? 'image' : kind;
+          addMedia(t.box, as, URL.createObjectURL(blob), EXT[type] || (kind === 'video' ? 'mp4' : 'mp3'), (kind === 'video' ? 'Video' : 'Audio') + ' made for the prompt: ' + text.slice(0, 200));
+          shown++;
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+          if (!ours) { addLink(t.box, r.url, 'Open the ' + NOUN[kind] + ' in a new tab'); shown++; }
+          else throw new Error('the ' + NOUN[kind] + ' was made, but this browser could not fetch the file (' + e.message + ')');
         }
       }
-      if (!shown) throw new Error('no image came back');
-      if (follow) setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 50);
+      if (!shown) throw new Error('the job finished but no file came back');
+      const u = done.usage || {};
+      t.end({ cost: micro(u.buyer_cost_usdc) || micro(u.buyer_cost_micro) });
     } catch (e) {
-      if (e.name === 'AbortError') stopped = true; else failed = e.message;
+      const stopped = e.name === 'AbortError';
+      if (cancel && stopped) {         // tell Surplus to stop working on it; this is best effort
+        try { sessionStorage.removeItem(JOB); } catch (x) {}
+        const auth = job.token ? { 'X-Job-Token': job.token } : { Authorization: 'Bearer ' + key };
+        fetch(BASE + path + '/' + encodeURIComponent(job.id), { method: 'DELETE', headers: auth }).catch(() => {});
+      } else if (cancel && e.fatal) { try { sessionStorage.removeItem(JOB); } catch (x) {} }
+      t.end(stopped ? { stopped: 'Stopped. Surplus was asked to cancel the job; if it had already finished, it may still be charged.' }
+        : { failed: e.message + (cancel && !e.fatal ? '. The job may still be running; reload this tab to pick it up again' : '') }, text);
     }
-    clearInterval(timer);
-    const bits = [];
-    if (failed) bits.push('Failed: ' + failed.replace(/[.\s]+$/, '') + '.');
-    else if (stopped) bits.push('Stopped.');
-    else {
-      if (cost != null) bits.push('Cost ' + money(cost / 1e6) + '.');
-      bits.push(((Date.now() - started) / 1000).toFixed(1) + 's.', 'Each image is made from its prompt alone, not from the conversation.');
-    }
-    meta.textContent = bits.join(' ');
-    if (failed || stopped) { box.remove(); $('prompt').value = text; }   // give the prompt back to try again
-    setRunning(null);
+  }
+  function resumeJob() {
+    let job = null;
+    try { job = JSON.parse(sessionStorage.getItem(JOB) || 'null'); } catch (e) {}
+    if (!job || !job.id || !key || running) return;
+    $('empty').hidden = true;
+    const kept = $('prompt').value;
+    sendJob(String(job.text || ''), String(job.model || ''), job.kind === 'video' ? 'video' : 'music', job);
+    $('prompt').value = kept;
+  }
+
+  // ---------- picture and speech requests made to a text model ----------
+  // A text model cannot draw or speak. It is told it may ask for a picture or for speech, and the page then gets that
+  // from an image or speech model and shows it in the same reply. Only models that Surplus lists as able to do this are told.
+  const TOOLS = [
+    { type: 'function', function: { name: 'generate_image', description: 'Make a picture and show it to the person. Use it whenever they ask for an image, picture, photo, drawing, logo or illustration. Describe the picture fully in the prompt. Never write SVG, code or a description in place of the picture.', parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'What to draw, in detail.' } }, required: ['prompt'] } } },
+    { type: 'function', function: { name: 'speak', description: 'Read text aloud to the person as audio. Use it only when they ask to hear something spoken, read aloud or turned into speech.', parameters: { type: 'object', properties: { text: { type: 'string', description: 'The exact words to say.' } }, required: ['text'] } } }
+  ];
+  function helperFor(kind) {            // the busiest model of that kind that is cheap enough to use without asking
+    const cap = kind === 'image' ? 0.05 : 0.02;
+    for (const [id, m] of models) if (m.kind === kind && m.unit > 0 && m.unit <= cap) return id;
+    return kind === 'image' ? 'venice-z-image-turbo' : 'venice-kokoro-tts';
   }
 
   async function send() {
@@ -333,7 +536,11 @@
     if (!model) { $('hint').textContent = 'Pick a model first.'; $('model').focus(); return; }
     if (!text) { $('hint').textContent = 'Type a prompt first.'; $('prompt').focus(); return; }
     $('hint').textContent = ''; $('empty').hidden = true;
-    if ((models.get(model) || {}).kind === 'image') return sendImage(text, model);
+    const info = models.get(model) || { kind: 'text' };
+    if (info.kind !== 'text') {
+      if (text.length > LIMIT[info.kind]) { $('hint').textContent = 'This model takes at most ' + nf0.format(LIMIT[info.kind]) + ' characters; yours is ' + nf0.format(text.length) + '.'; return; }
+      return info.kind === 'music' || info.kind === 'video' ? sendJob(text, model, info.kind) : sendSimple(text, model, info.kind);
+    }
     messages.push({ role: 'user', content: text });
     $('prompt').value = '';
     line('who', 'you');
@@ -345,16 +552,20 @@
     const meta = line('small', 'Waiting for the first words…');
     const ctrl = new AbortController(), started = Date.now();
     setRunning(ctrl);
-    let reply = '', usage = null, firstAt = 0, stopped = false, failed = '';
+    let reply = '', usage = null, firstAt = 0, stopped = false, failed = '', extra = 0;
+    const calls = [], notes = [], made = [];
+    const effort = !$('effortRow').hidden && info.efforts && info.efforts.includes($('effort').value) ? $('effort').value : '';
     try {
-      const res = await fetch(BASE + '/chat/completions', {
+      const ask = tools => fetch(BASE + '/chat/completions', {
         method: 'POST', signal: ctrl.signal,
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } })
+        body: JSON.stringify(Object.assign({ model, messages, stream: true, stream_options: { include_usage: true } }, tools ? { tools: TOOLS } : {}, effort ? { reasoning_effort: effort } : {}))
       });
+      let res = await ask(info.tools);
+      if (info.tools && res.status === 400) res = await ask(false);      // some sellers refuse the offer of pictures and speech; ask again plainly
       if (!res.ok || !(res.headers.get('content-type') || '').includes('text/event-stream')) {
         let msg = 'HTTP ' + res.status;
-        try { const j = await res.json(); if (j && j.error && j.error.message) msg = j.error.message; else if (j && j.choices && j.choices[0] && j.choices[0].message) { reply = j.choices[0].message.content || ''; usage = j.usage || null; msg = ''; } } catch (e) {}
+        try { const j = await res.json(); if (!res.ok) msg = problem(res.status, j); else if (j && j.choices && j.choices[0] && j.choices[0].message) { const m = j.choices[0].message; reply = typeof m.content === 'string' ? m.content : ''; usage = j.usage || null; msg = ''; for (const c of m.tool_calls || []) if (c && c.function) calls.push({ name: c.function.name || '', args: typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments || {}) }); } } catch (e) {}
         if (msg) throw new Error(msg);
       } else {
         const reader = res.body.getReader(), dec = new TextDecoder();
@@ -374,6 +585,11 @@
             if (j.usage) usage = j.usage;
             const d = j.choices && j.choices[0] && j.choices[0].delta;
             if (!d) continue;
+            for (const c of Array.isArray(d.tool_calls) ? d.tool_calls : []) {      // a request for a picture or speech arrives in pieces
+              const at = calls[c.index || 0] || (calls[c.index || 0] = { name: '', args: '' });
+              if (c.function && c.function.name) at.name = c.function.name;
+              if (c.function && typeof c.function.arguments === 'string') at.args += c.function.arguments;
+            }
             const thought = d.reasoning_content || d.reasoning;
             if (typeof thought === 'string' && thought) {       // the model's working-out, before its answer
               if (!think) { think = addThinking(out); if (!firstAt) meta.textContent = 'Thinking before it answers…'; }
@@ -399,25 +615,43 @@
           }
         }
       }
+      // The model asked for a picture or for speech: get it from a model that makes those, and show it in this reply.
+      for (const c of calls.filter(Boolean).slice(0, 3)) {
+        let a = {}; try { a = JSON.parse(c.args || '{}'); } catch (e) {}
+        const want = c.name === 'generate_image' ? String(a.prompt || '').trim().slice(0, LIMIT.image) : c.name === 'speak' ? String(a.text || '').trim().slice(0, LIMIT.speech) : '';
+        if (!want) continue;
+        const kind = c.name === 'generate_image' ? 'image' : 'speech', helper = helperFor(kind);
+        if (!pics) { pics = document.createElement('p'); pics.className = 'pic'; meta.before(pics); }
+        if (!firstAt) firstAt = Date.now();
+        meta.textContent = (kind === 'image' ? 'Making the picture with ' : 'Making the speech with ') + helper + '…';
+        extra += await (kind === 'image' ? makeImage : makeSpeech)(want, helper, ctrl.signal, pics);
+        made.push((kind === 'image' ? 'Picture' : 'Speech') + ' by ' + helper + '.');
+        notes.push(kind === 'image' ? '[I made and showed a picture from this description: ' + want + ']' : '[I read this aloud to the person: ' + want + ']');
+        if (stick) setTimeout(toBottom, 60);
+      }
     } catch (e) {
       if (e.name === 'AbortError') stopped = true; else failed = e.message;
     }
     out.textContent = reply;
-    if (reply) messages.push({ role: 'assistant', content: reply });
+    const kept = [reply].concat(notes).filter(Boolean).join('\n');      // what the model is shown of this turn next time
+    if (kept) messages.push({ role: 'assistant', content: kept });
     else messages.pop();                                   // nothing came back, so the prompt is not kept in the conversation
     const bits = [];
     if (failed) bits.push('Failed: ' + failed.replace(/[.\s]+$/, '') + '.');
     else if (stopped) bits.push('Stopped.');
     if (usage) {
       bits.push(nf0.format(usage.prompt_tokens || 0) + ' tokens in, ' + nf0.format(usage.completion_tokens || 0) + ' out.');
-      if (typeof usage.buyer_cost_micro === 'number') bits.push('Cost ' + money(usage.buyer_cost_micro / 1e6) + '.');
     }
+    const spent = ((usage && Number(usage.buyer_cost_micro)) || 0) + extra;
+    if (spent > 0) bits.push('Cost ' + money(spent / 1e6) + '.');
+    bits.push(...made);
     if (!failed) bits.push(((Date.now() - started) / 1000).toFixed(1) + 's' + (firstAt ? ', first words after ' + ((firstAt - started) / 1000).toFixed(1) + 's.' : '.'));
     meta.textContent = bits.join(' ');
     if (!reply && pics) out.remove();
     else if (!reply && !failed && !stopped) out.textContent = '(empty reply)';
     if (!reply && !pics && (failed || stopped)) { out.remove(); $('prompt').value = text; }   // give the prompt back to try again
     setRunning(null);
+    if (spent > 0) refreshBalance();
   }
 
   $('send').addEventListener('click', send);
@@ -434,6 +668,7 @@
   });
 
   loadModels();
+  resumeJob();
 })();
 </script>
 </body>

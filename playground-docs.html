@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Surplus playground docs</title>
+<style>
+  /* Same plain look as the playground: one monospace size, blue links, muted notes. */
+  :root { --bg: #ffffff; --text: #000000; --muted: #666666; --link: #0000ee; }
+  :root[data-theme="dark"] { --bg: #000000; --text: #e6e6e6; --muted: #999999; --link: #8ab4f8; }
+  html, body { background: var(--bg); color: var(--text); }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body { margin: 12px; font: 13px/1.5 ui-monospace, Consolas, "Courier New", monospace; }
+  @media (max-width: 700px) { body { font-size: 12px; margin: 10px; } }
+  [hidden] { display: none !important; }
+  h1, h2 { font-size: 13px; font-weight: bold; margin: 0; }
+  h2 { margin-top: 16px; }
+  p { margin: 0; }
+  main p, main ul { max-width: 100ch; }
+  main p + p { margin-top: 8px; }
+  main ul + p { margin-top: 8px; }
+  ul { margin: 4px 0 0; padding-left: 2.5ch; }
+  li { margin-top: 2px; }
+  button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
+  a { color: var(--link); }
+  .small { color: var(--muted); }
+  .k { display: inline-block; min-width: 9ch; }
+</style>
+</head>
+<body>
+  <h1>Surplus playground docs</h1>
+  <p class="small">How the playground works, what it costs, and what happens to your key and your prompts.</p>
+  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button> · <a href="playground.html">Back to the playground</a></p>
+  <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
+
+<main>
+  <h2>What it is</h2>
+  <p>A single web page for trying any model on Surplus with your own API key. Paste the key, pick a model, type a prompt. There is nothing to install and no account to make here.</p>
+
+  <h2>Your data</h2>
+  <p>The playground keeps nothing. It has no server and no database: it is one static page, and everything it does happens in your browser.</p>
+  <ul>
+    <li>Your key, prompts and replies go straight from your browser to Surplus's API (api.surplusintelligence.ai) and nowhere else. The page carries a browser-enforced rule that blocks it from contacting any other address, so the key cannot be sent elsewhere.</li>
+    <li>The key is held for the open tab only. Closing the tab forgets it, and so does "Forget this key". It is never written to this site, its repository, or anywhere that outlasts the tab.</li>
+    <li>The conversation lives in the page's memory. Reloading or closing the tab erases it.</li>
+    <li>Two things are remembered in your browser between visits: light or dark mode, and the last model you picked. Neither leaves your device.</li>
+    <li>No analytics, no cookies, no tracking, no third-party scripts.</li>
+  </ul>
+  <p>What Surplus and the sellers on it keep of a request is up to them, not this page. See Surplus's own documentation on privacy levels and zero data retention for that.</p>
+
+  <h2>Models</h2>
+  <p>Click the model box to see every model the page can use, busiest on Surplus in the last 24 hours first, or type to search by name or kind ("image", "video", "speech", "music"). Each row shows Surplus's listed price. The page works out the right way to call each kind of model, so you only ever choose the model:</p>
+  <ul>
+    <li><span class="k">Text</span>The reply streams in as it is written. The conversation is remembered until you clear it.</li>
+    <li><span class="k">Image</span>One picture per prompt, shown in the page with a link to save it.</li>
+    <li><span class="k">Speech</span>Your text read aloud, with a player and a link to save it. Up to 4,096 characters.</li>
+    <li><span class="k">Music</span>Songs, sound effects and other audio. Takes a minute or more.</li>
+    <li><span class="k">Video</span>A short clip from your prompt. Takes a few minutes and costs the most.</li>
+  </ul>
+  <p>Image, speech, music and video are each made from the one prompt you send, not from the conversation before it.</p>
+  <p>Not in the list: models that need a file to start from (image editing, image-to-video, speech-to-text, voice changing), and embeddings.</p>
+
+  <h2>Asking a text model for a picture or speech</h2>
+  <p>A text model cannot draw or speak on its own. When you ask one for a picture, or to say something aloud, it hands the job to an image or speech model and the result appears in the same reply. The line under the model box names the helper models, and the line under the reply says which one was used and adds its cost. This works with text models that Surplus lists as supporting tools; the rest answer in text only.</p>
+
+  <h2>Thinking</h2>
+  <p>Some text models think before they answer. That thinking is tucked behind a "Show thinking" link so the answer stays readable; it still counts toward the tokens you pay for. Where a model lets you choose how hard it thinks, a "Thinking" choice appears under the model box.</p>
+
+  <h2>Music and video take time</h2>
+  <p>These run as jobs. The page starts the job, shows Surplus's estimated and maximum cost, and checks on it until the file is ready. Keep the tab open. If you reload the tab mid-job, the page picks the job up again. "Stop" asks Surplus to cancel; a job that had already finished may still be charged, and a job that fails is not charged.</p>
+  <p>Finished music and video play from a short-lived address on Surplus's storage. That address works for about 15 minutes, so save the file promptly. Surplus removes the file itself within a few hours.</p>
+
+  <h2>Cost</h2>
+  <p>Every request is paid from your Surplus credit at Surplus's price. The playground adds nothing. The line under each reply shows what that request cost, and your credit balance by the key box updates after each paid request. Prices in the model list are list prices; what you pay is often lower.</p>
+
+  <h2>When something goes wrong</h2>
+  <ul>
+    <li><span class="k">Key</span>"Surplus did not accept this key": check it was copied whole and paste it again.</li>
+    <li><span class="k">Credit</span>"Not enough credit": add credit on Surplus or pick a cheaper model. Video reserves its maximum cost up front.</li>
+    <li><span class="k">Supply</span>"Nobody on Surplus is serving this model right now": pick another model, or try again later.</li>
+    <li><span class="k">Long</span>A reply that runs on can be cut short with "Stop". You pay for what was written so far.</li>
+  </ul>
+  <p>A failed or stopped request puts your prompt back in the box so you can send it again.</p>
+
+  <h2>Source</h2>
+  <p>The page is open source: <a href="https://github.com/cantfindworse/surplus-live-request-feed" target="_blank" rel="noopener">github.com/cantfindworse/surplus-live-request-feed</a>. It is one file, playground.html, with no build step and no dependencies, so what it does with your key can be read directly. Not affiliated with Surplus Intelligence.</p>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id), rootEl = document.documentElement;
+  function setTheme(t) { rootEl.dataset.theme = t; $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }
+  let theme = 'light';
+  try { theme = localStorage.getItem('surplusTape.theme') || 'light'; } catch (e) {}
+  setTheme(theme);
+  $('theme').addEventListener('click', () => {
+    setTheme(rootEl.dataset.theme === 'dark' ? 'light' : 'dark');
+    try { localStorage.setItem('surplusTape.theme', rootEl.dataset.theme); } catch (e) {}
+  });
+  $('menu').addEventListener('click', () => {
+    const open = $('links').hidden;
+    $('links').hidden = !open;
+    $('menu').textContent = open ? 'Close menu' : 'Menu';
+    $('menu').setAttribute('aria-expanded', String(open));
+  });
+})();
+</script>
+</body>
+</html>
