@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself refuses to let this page talk to anything but Surplus's API, so the key cannot be sent anywhere else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.surplusintelligence.ai; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Surplus playground</title>
+<style>
+  /* Same plain look as the live request feed: one monospace size, blue links, muted notes. */
+  :root { --bg: #ffffff; --text: #000000; --muted: #666666; --link: #0000ee; }
+  :root[data-theme="dark"] { --bg: #000000; --text: #e6e6e6; --muted: #999999; --link: #8ab4f8; }
+  html, body { background: var(--bg); color: var(--text); }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body { margin: 12px; font: 13px/1.5 ui-monospace, Consolas, "Courier New", monospace; }
+  @media (max-width: 700px) { body { font-size: 12px; margin: 10px; } }
+  [hidden] { display: none !important; }
+  h1, h2 { font-size: 13px; font-weight: bold; margin: 0; }
+  h2 { margin-top: 12px; }
+  p { margin: 0; }
+  .wide { max-width: 110ch; }
+  button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
+  button:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+  a { color: var(--link); }
+  .small { color: var(--muted); }
+  .gap { margin-top: 12px; }
+
+  label { display: block; color: var(--muted); margin-top: 12px; }
+  input, textarea { display: block; box-sizing: border-box; width: 100%; max-width: 110ch; margin: 0; padding: 4px 6px; font: inherit;
+    color: var(--text); background: var(--bg); border: 1px solid var(--muted); border-radius: 0; }
+  textarea { min-height: 7.5em; resize: vertical; }
+  input:focus, textarea:focus { outline: 1px solid var(--link); outline-offset: 0; }
+  /* Phones zoom the page when a field's text is under 16px, so fields get 16px there. */
+  @media (max-width: 700px) { input, textarea { font-size: 16px; } }
+
+  /* The model list drops down under the box: every model, narrowed as you type. */
+  #modelList { box-sizing: border-box; max-width: 110ch; max-height: 40vh; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--muted); border-top: none; }
+  #modelList div { padding: 3px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #modelList div span { color: var(--muted); }
+  #modelList div.on { background: var(--text); color: var(--bg); }
+  #modelList div.on span { color: var(--bg); }
+  #modelList p { padding: 3px 6px; color: var(--muted); }
+
+  #log { max-width: 110ch; }
+  #log .who { color: var(--muted); margin-top: 12px; }
+  #log .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log .think { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+</style>
+</head>
+<body>
+  <h1>Surplus playground</h1>
+  <p class="wide">Paste your Surplus API key, pick a model and prompt it. The reply appears below as it is written.</p>
+  <p class="small wide">Your key stays in this browser tab and is sent only to api.surplusintelligence.ai. It is forgotten when you close the tab. Not affiliated with Surplus Intelligence.</p>
+  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
+  <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
+
+  <label for="key">Surplus API key</label>
+  <input id="key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste your key">
+  <p class="small" id="keyStatus">No key yet.</p>
+  <p id="keyLinks" hidden><button id="reveal" type="button" aria-pressed="false">Show key</button> · <button id="forget" type="button">Forget this key</button></p>
+
+  <label for="model">Model</label>
+  <input id="model" role="combobox" aria-expanded="false" aria-controls="modelList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Loading models…">
+  <div id="modelList" role="listbox" hidden></div>
+  <p class="small" id="modelInfo"></p>
+
+  <label for="prompt">Prompt</label>
+  <textarea id="prompt" placeholder="Ask something"></textarea>
+  <p><button id="send" type="button">Send</button> · <button id="stop" type="button" disabled>Stop</button> · <button id="clear" type="button">Clear conversation</button></p>
+  <p class="small" id="hint"></p>
+
+  <h2>Conversation</h2>
+  <p class="small" id="empty">Nothing yet. Replies in this conversation remember what came before; "Clear conversation" starts over.</p>
+  <div id="log" aria-live="polite"></div>
+
+<script>
+(() => {
+  const BASE = 'https://api.surplusintelligence.ai/v1';
+  const $ = id => document.getElementById(id);
+
+  // ---------- theme and menu (shared with the live request feed) ----------
+  const rootEl = document.documentElement;
+  function setTheme(t) { rootEl.dataset.theme = t; $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }
+  let theme = 'light';
+  try { theme = localStorage.getItem('surplusTape.theme') || 'light'; } catch (e) {}
+  setTheme(theme);
+  $('theme').addEventListener('click', () => {
+    setTheme(rootEl.dataset.theme === 'dark' ? 'light' : 'dark');
+    try { localStorage.setItem('surplusTape.theme', rootEl.dataset.theme); } catch (e) {}
+  });
+  $('menu').addEventListener('click', () => {
+    const open = $('links').hidden;
+    $('links').hidden = !open;
+    $('menu').textContent = open ? 'Close menu' : 'Menu';
+    $('menu').setAttribute('aria-expanded', String(open));
+  });
+
+  // ---------- formatting ----------
+  const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const money = v => v >= 1 ? '$' + v.toFixed(2) : v > 0 ? '$' + v.toFixed(Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(v))))) : '$0';
+
+  // ---------- the key: kept for this tab only ----------
+  let key = '';
+  try { key = sessionStorage.getItem('surplusPlayground.key') || ''; } catch (e) {}
+  let keyCheck = 0;
+  function showKey(on) {               // the key is dots unless you ask to see it
+    $('key').type = on ? 'text' : 'password';
+    $('reveal').textContent = on ? 'Hide key' : 'Show key';
+    $('reveal').setAttribute('aria-pressed', String(on));
+  }
+  async function useKey(k) {
+    key = k.trim();
+    try { key ? sessionStorage.setItem('surplusPlayground.key', key) : sessionStorage.removeItem('surplusPlayground.key'); } catch (e) {}
+    $('keyLinks').hidden = !key;
+    if (!key) showKey(false);
+    if (!key) { $('keyStatus').textContent = 'No key yet.'; return; }
+    $('keyStatus').textContent = 'Checking the key…';
+    const mine = ++keyCheck;
+    let text;
+    try {
+      const res = await fetch(BASE + '/payments/balance', { headers: { Authorization: 'Bearer ' + key } });
+      if (res.status === 401 || res.status === 403) text = 'Surplus did not accept this key. Check it and paste it again.';
+      else if (!res.ok) text = 'Key saved for this tab. The balance could not be read (HTTP ' + res.status + ').';
+      else {
+        const j = await res.json();
+        const micro = Number(j.credit_balance_usdc);
+        text = 'Key accepted.' + (Number.isFinite(micro) ? ' Credit balance: ' + money(micro / 1e6) + '.' : '') + ' Ready to prompt.';
+      }
+    } catch (e) { text = 'Key saved for this tab. The balance could not be read (' + e.message + ').'; }
+    if (mine === keyCheck) $('keyStatus').textContent = text;
+  }
+  let keyTimer = 0;
+  $('key').addEventListener('input', () => { clearTimeout(keyTimer); keyTimer = setTimeout(() => useKey($('key').value), 500); });
+  $('reveal').addEventListener('click', () => showKey($('key').type === 'password'));
+  $('forget').addEventListener('click', () => { $('key').value = ''; useKey(''); $('key').focus(); });
+  if (key) { $('key').value = key; useKey(key); }
+
+  // ---------- models ----------
+  const models = new Map();            // id -> { name, inPer1m, outPer1m, context }
+  function showModel() {
+    const m = models.get($('model').value.trim());
+    if (!models.size) return;
+    if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models. Click the box to see them all, or type to search, then pick one.'; return; }
+    $('modelInfo').textContent = m.name + '. Listed price per 1M tokens: ' + money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out.' +
+      (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : '');
+    try { localStorage.setItem('surplusPlayground.model', $('model').value.trim()); } catch (e) {}
+  }
+  async function loadModels() {
+    try {
+      const res = await fetch(BASE + '/models');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const list = ((await res.json()).data || []).filter(m => {
+        const a = m && m.architecture || {};
+        return m && typeof m.id === 'string' && (a.input_modalities || []).includes('text') && (a.output_modalities || []).includes('text');
+      }).sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+      for (const m of list) {
+        const p = m.pricing || {};
+        models.set(m.id, { name: m.name || m.id, inPer1m: (Number(p.prompt) || 0) * 1e6, outPer1m: (Number(p.completion) || 0) * 1e6, context: Number(m.context_length) || 0 });
+      }
+      $('model').placeholder = 'Type to search ' + nf0.format(models.size) + ' models';
+      let last = '';
+      try { last = localStorage.getItem('surplusPlayground.model') || ''; } catch (e) {}
+      if (!$('model').value && models.has(last)) $('model').value = last;
+      showModel();
+    } catch (e) {
+      $('model').placeholder = 'Type a model name';
+      $('modelInfo').textContent = 'The model list could not be loaded (' + e.message + '). You can still type a model name.';
+    }
+  }
+  // The dropdown: click the box to see every model, type to narrow it, click or press Enter to pick.
+  let shown = [], active = -1;
+  function openList(filter) {
+    const words = (filter ? $('model').value : '').toLowerCase().split(/\s+/).filter(Boolean);
+    shown = [...models].filter(([id, m]) => { const hay = (id + ' ' + m.name).toLowerCase(); return words.every(w => hay.includes(w)); });
+    active = shown.length && words.length ? 0 : -1;
+    const frag = document.createDocumentFragment();
+    shown.forEach(([id, m], i) => {
+      const row = document.createElement('div'), price = document.createElement('span');
+      row.setAttribute('role', 'option'); row.dataset.i = i; row.textContent = m.name + '  ';
+      price.textContent = id + '  ' + money(m.inPer1m) + ' in, ' + money(m.outPer1m) + ' out';
+      row.append(price); if (i === active) row.className = 'on';
+      frag.append(row);
+    });
+    if (!shown.length) { const none = document.createElement('p'); none.textContent = models.size ? 'No model matches that.' : 'The model list has not loaded.'; frag.append(none); }
+    $('modelList').replaceChildren(frag);
+    $('modelList').hidden = false; $('modelList').scrollTop = 0;
+    $('model').setAttribute('aria-expanded', 'true');
+  }
+  function closeList() { $('modelList').hidden = true; $('model').setAttribute('aria-expanded', 'false'); }
+  function pick(i) {
+    if (!shown[i]) return;
+    $('model').value = shown[i][0];
+    closeList(); showModel();
+  }
+  function move(step) {
+    if ($('modelList').hidden) { openList(false); return; }
+    if (!shown.length) return;
+    active = (active + step + shown.length) % shown.length;
+    const rows = $('modelList').children;
+    for (let i = 0; i < rows.length; i++) rows[i].className = i === active ? 'on' : '';
+    rows[active].scrollIntoView({ block: 'nearest' });
+  }
+  $('model').addEventListener('focus', () => openList(false));      // show every model first; typing narrows it
+  $('model').addEventListener('click', () => { if ($('modelList').hidden) openList(false); });
+  $('model').addEventListener('input', () => { openList(true); showModel(); });
+  $('model').addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter' && !$('modelList').hidden && active >= 0) { e.preventDefault(); pick(active); }
+    else if (e.key === 'Escape') closeList();
+  });
+  $('model').addEventListener('blur', () => setTimeout(closeList, 150));
+  // pointerdown would close the list before a tap landed on a phone, so rows are picked on click and the blur waits a moment
+  $('modelList').addEventListener('mousedown', e => e.preventDefault());
+  $('modelList').addEventListener('click', e => { const row = e.target.closest('[data-i]'); if (row) pick(+row.dataset.i); });
+
+  // ---------- conversation ----------
+  let messages = [], running = null;
+  const line = (cls, text) => { const p = document.createElement('p'); p.className = cls; p.textContent = text; $('log').append(p); return p; };
+  const nearBottom = () => window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 160;
+  function setRunning(ctrl) {
+    running = ctrl;
+    $('send').disabled = !!ctrl; $('stop').disabled = !ctrl;
+  }
+
+  async function send() {
+    if (running) return;
+    const text = $('prompt').value.trim(), model = $('model').value.trim();
+    if (!key) { $('hint').textContent = 'Paste your Surplus API key first.'; $('key').focus(); return; }
+    if (!model) { $('hint').textContent = 'Pick a model first.'; $('model').focus(); return; }
+    if (!text) { $('hint').textContent = 'Type a prompt first.'; $('prompt').focus(); return; }
+    $('hint').textContent = ''; $('empty').hidden = true;
+    messages.push({ role: 'user', content: text });
+    $('prompt').value = '';
+    line('who', 'you');
+    line('msg', text);
+    line('who', model);
+    let think = null;
+    const out = line('msg', '');
+    const meta = line('small', 'Waiting for the first words…');
+    const ctrl = new AbortController(), started = Date.now();
+    setRunning(ctrl);
+    let reply = '', usage = null, firstAt = 0, stopped = false, failed = '';
+    try {
+      const res = await fetch(BASE + '/chat/completions', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } })
+      });
+      if (!res.ok || !(res.headers.get('content-type') || '').includes('text/event-stream')) {
+        let msg = 'HTTP ' + res.status;
+        try { const j = await res.json(); if (j && j.error && j.error.message) msg = j.error.message; else if (j && j.choices && j.choices[0] && j.choices[0].message) { reply = j.choices[0].message.content || ''; usage = j.usage || null; msg = ''; } } catch (e) {}
+        if (msg) throw new Error(msg);
+      } else {
+        const reader = res.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const row = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+            if (!row.startsWith('data:')) continue;
+            const data = row.slice(5).trim();
+            if (!data || data === '[DONE]') continue;
+            let j; try { j = JSON.parse(data); } catch (e) { continue; }
+            if (j.error) throw new Error(j.error.message || 'the model reported an error');
+            if (j.usage) usage = j.usage;
+            const d = j.choices && j.choices[0] && j.choices[0].delta;
+            if (!d) continue;
+            const follow = nearBottom();
+            const thought = d.reasoning_content || d.reasoning;
+            if (typeof thought === 'string' && thought) {
+              if (!think) { think = document.createElement('p'); think.className = 'think'; out.before(think); }
+              think.textContent += thought;
+            }
+            if (typeof d.content === 'string' && d.content) {
+              if (!firstAt) { firstAt = Date.now(); meta.textContent = 'Writing…'; }
+              reply += d.content; out.textContent = reply;
+            }
+            if (follow) window.scrollTo(0, document.documentElement.scrollHeight);
+          }
+        }
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') stopped = true; else failed = e.message;
+    }
+    out.textContent = reply;
+    if (reply) messages.push({ role: 'assistant', content: reply });
+    else messages.pop();                                   // nothing came back, so the prompt is not kept in the conversation
+    const bits = [];
+    if (failed) bits.push('Failed: ' + failed.replace(/[.\s]+$/, '') + '.');
+    else if (stopped) bits.push('Stopped.');
+    if (usage) {
+      bits.push(nf0.format(usage.prompt_tokens || 0) + ' tokens in, ' + nf0.format(usage.completion_tokens || 0) + ' out.');
+      if (typeof usage.buyer_cost_micro === 'number') bits.push('Cost ' + money(usage.buyer_cost_micro / 1e6) + '.');
+    }
+    if (!failed) bits.push(((Date.now() - started) / 1000).toFixed(1) + 's' + (firstAt ? ', first words after ' + ((firstAt - started) / 1000).toFixed(1) + 's.' : '.'));
+    meta.textContent = bits.join(' ');
+    if (!reply && !failed && !stopped) out.textContent = '(empty reply)';
+    if (!reply && (failed || stopped)) { out.remove(); $('prompt').value = text; }   // give the prompt back to try again
+    setRunning(null);
+  }
+
+  $('send').addEventListener('click', send);
+  $('stop').addEventListener('click', () => { if (running) running.abort(); });
+  $('clear').addEventListener('click', () => {
+    if (running) running.abort();
+    messages = []; $('log').replaceChildren(); $('empty').hidden = false; $('hint').textContent = '';
+  });
+  // With a keyboard, Enter sends and Shift+Enter makes a new line. On a touch screen Enter makes a new line; use Send.
+  const keyboard = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  $('hint').textContent = keyboard ? 'Enter sends. Shift+Enter makes a new line.' : '';
+  $('prompt').addEventListener('keydown', e => {
+    if (keyboard && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+
+  loadModels();
+})();
+</script>
+</body>
+</html>
