@@ -35,7 +35,12 @@
   .hist tr.fresh td { animation: flash 2.4s ease-out; }
   @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
   .hist td.kind-wd { color: var(--muted); }
-  .share { display: inline-block; height: 8px; background: var(--accent); vertical-align: middle; margin-right: 1ch; min-width: 1px; }
+  /* ASCII bars: '#' cells take the accent (shared .ascii .on), brackets and '.' cells are muted. */
+  .ascii .off { color: var(--muted); }
+  #days { overflow-x: auto; margin-top: 4px; }
+  #claimBar { margin: 4px 0; }
+  /* The deposit-window bar is 42 characters wide: on a phone it goes under its label instead of beside it. */
+  @media (max-width: 560px) { .spec p#winRow { padding-left: 0; text-indent: 0; } .spec #winRow .k { display: block; width: auto; } }
 
   #steps span { color: var(--muted); }
   #steps .done { text-decoration: line-through; }
@@ -53,11 +58,63 @@
     transform: translate(-50%, -120%); opacity: 0; z-index: 2; }
   .tip b { font-weight: normal; }
 
-  .meter { height: 8px; border: 1px solid var(--accent); max-width: 60ch; margin: 4px 0; }
-  .meter i { display: block; height: 100%; width: 0; background: var(--accent); }
   .contracts span { display: inline-block; min-width: 40ch; margin-right: 2ch; color: var(--muted); }
   .contracts code { font: inherit; overflow-wrap: anywhere; }
   @media (prefers-reduced-motion: reduce) { .hist tr.fresh td { animation: none; } }
+</style>
+<!--VIEW-START: shared by every page; edit once, copy to all four pages -->
+<script>
+  // Two ways to look at the same page: "text" (plain monospace, the default) and "listing" (laid out like an auction lot listing).
+  (function () { var v = 'text'; try { v = localStorage.getItem('surplusTape.view') || 'text'; } catch (e) {} document.documentElement.dataset.view = v === 'listing' ? 'listing' : 'text'; })();
+</script>
+<style>
+  /* ASCII visuals: plain characters, coloured with the accent. Shared by both views. */
+  .ascii { white-space: pre; font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  .ascii .on, .ascii-on { color: var(--accent, var(--link)); }
+
+  /* ---------- Listing view ----------
+     Light: white and blue. Dark: silver and gold. Body text in Arial like a lot listing; numbers and data rows stay monospace. */
+  :root[data-view="listing"] { --bg: #ffffff; --text: #10182b; --muted: #5d6880; --link: #0033cc; --accent: #0033cc; --key: #0033cc;
+    --grid: #c9d3ea; --rule: #c9d3ea; --cell: #eef2fb; --bar-text: #ffffff; --flash: #dfe7ff; }
+  :root[data-view="listing"][data-theme="dark"] { --bg: #0b0b0c; --text: #cfd3d8; --muted: #8b9097; --link: #d9aa2b; --accent: #d9aa2b; --key: #d9aa2b;
+    --grid: #3a3a3c; --rule: #3a3a3c; --cell: #161617; --bar-text: #0b0b0c; --flash: #3a2f0e; }
+  :root[data-view="listing"] body { font: 13.5px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; max-width: 1080px; margin: 0 auto; padding: 10px 14px 60px; }
+  @media (max-width: 700px) { :root[data-view="listing"] body { font-size: 13px; padding: 8px 10px 48px; } }
+  :root[data-view="listing"] h1 { font-size: 20px; line-height: 1.3; padding: 4px 0 8px; margin: 0 0 10px; border-bottom: 2px solid var(--key); }
+  :root[data-view="listing"] h2 { font-size: 13.5px; font-weight: 700; margin: 22px 0 8px; padding: 5px 9px; background: var(--key); color: var(--bar-text); }
+  :root[data-view="listing"] a, :root[data-view="listing"] button { color: var(--key); }
+  :root[data-view="listing"] button:disabled { color: var(--muted); }
+  /* data stays monospace so columns line up */
+  :root[data-view="listing"] pre, :root[data-view="listing"] code, :root[data-view="listing"] td, :root[data-view="listing"] th,
+  :root[data-view="listing"] #feed li, :root[data-view="listing"] #cols, :root[data-view="listing"] #rows li, :root[data-view="listing"] .bar {
+    font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  :root[data-view="listing"] #links:not([hidden]) { display: block; border: 1px solid var(--rule); background: var(--cell); padding: 8px 10px; margin: 6px 0; line-height: 1.9; }
+  :root[data-view="listing"] table { border-collapse: collapse; }
+  :root[data-view="listing"] th, :root[data-view="listing"] td { border: 1px solid var(--rule); padding: 5px 9px; }
+  :root[data-view="listing"] th { background: var(--cell); color: var(--muted); }
+  :root[data-view="listing"] input, :root[data-view="listing"] textarea, :root[data-view="listing"] select { border-color: var(--rule); }
+  :root[data-view="listing"] input:focus, :root[data-view="listing"] textarea:focus { outline-color: var(--key); }
+  :root[data-view="listing"] .box, :root[data-view="listing"] .panel { border: 1px solid var(--rule); padding: 10px; }
+  #viewRow button[aria-pressed="true"] { color: var(--text); text-decoration: none; cursor: default; }
+</style>
+<!--VIEW-END-->
+<style>
+  /* Listing view, this page only: the headline reads like a lot's current price, the key numbers like a spec table. */
+  :root[data-view="listing"] #headline { margin-top: 14px; }
+  :root[data-view="listing"] .price { display: block; font: 700 30px/1.15 Arial, "Helvetica Neue", Helvetica, sans-serif; color: var(--key); margin-bottom: 2px; }
+  :root[data-view="listing"] #bar { margin: 6px 0 2px; }
+  :root[data-view="listing"] .ascii .on { color: var(--key); }
+  :root[data-view="listing"] .spec { border: 1px solid var(--rule); border-bottom: 0; margin-top: 14px; }
+  :root[data-view="listing"] .spec p { display: grid; grid-template-columns: 170px minmax(0, 1fr); padding: 0; text-indent: 0; max-width: none; border-bottom: 1px solid var(--rule); }
+  :root[data-view="listing"] .spec .k { width: auto; padding: 6px 9px; background: var(--cell); color: var(--muted); border-right: 1px solid var(--rule); white-space: nowrap; }
+  :root[data-view="listing"] .spec .v { padding: 6px 9px; min-width: 0; overflow-wrap: anywhere; }
+  :root[data-view="listing"] #curTotal { font-weight: 700; }
+  :root[data-view="listing"] #days { border: 1px solid var(--rule); padding: 8px 10px; }
+  @media (max-width: 560px) {
+    :root[data-view="listing"] .spec p { grid-template-columns: 128px minmax(0, 1fr); }
+    :root[data-view="listing"] .spec p#winRow { grid-template-columns: minmax(0, 1fr); }
+    :root[data-view="listing"] .spec #winRow .k { border-right: 0; border-bottom: 1px solid var(--rule); }
+  }
 </style>
 </head>
 <body>
@@ -67,19 +124,20 @@
   <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
   <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
 
-  <p class="gap"><b><span id="pct">–</span>% of all V1 is now in the vault.</b> <span id="tokens">–</span> <span class="small" id="tokensSub"></span></p>
-  <p class="bar" id="bar" role="img" aria-label="Share of supply migrated"></p>
+  <p class="gap" id="headline"><b><span class="price"><span id="pct">–</span>%</span> of all V1 is now in the vault.</b> <span id="tokens">–</span> <span class="small" id="tokensSub"></span></p>
+  <p class="bar ascii" id="bar" role="img" aria-label="Share of supply migrated"></p>
   <p class="small" id="plateFoot">Reading the vault…</p>
 
   <div class="spec gap">
-    <p><span class="k">Current total</span><span id="curTotal">–</span> <span class="small" id="curSub">V1 deposited, net of withdrawals</span></p>
-    <p id="count"><span class="k" id="countTitle">Time remaining</span><span><span id="cd">–</span>d <span id="ch">–</span>:<span id="cm">–</span>:<span id="cs">–</span></span> <span class="small" id="deadline">Reading the closing time from the vault…</span></p>
-    <p><span class="k">Deposits</span><span id="tDeps">–</span> <span class="small" id="tDepsSub"></span></p>
-    <p><span class="k">Depositors</span><span id="tHolders">–</span> <span class="small" id="tHoldersSub">wallets with a net deposit</span></p>
-    <p><span class="k">Highest deposit</span><span id="tBig">–</span> <span class="small" id="tBigSub"></span></p>
-    <p><span class="k">Last 24 hours</span><span id="t24">–</span> <span class="small" id="t24Sub"></span></p>
-    <p><span class="k">Not yet deposited</span><span id="tLeft">–</span> <span class="small" id="tLeftSub"></span></p>
-    <p><span class="k">Vault</span><span id="lotAddr">–</span></p>
+    <p><span class="k">Current total</span><span class="v"><span id="curTotal">–</span> <span class="small" id="curSub">V1 deposited, net of withdrawals</span></span></p>
+    <p id="count"><span class="k" id="countTitle">Time remaining</span><span class="v"><span><span id="cd">–</span>d <span id="ch">–</span>:<span id="cm">–</span>:<span id="cs">–</span></span> <span class="small" id="deadline">Reading the closing time from the vault…</span></span></p>
+    <p id="winRow" hidden><span class="k">Deposit window</span><span class="v"><span class="ascii" id="winBar" role="img" aria-label="Share of the deposit window that has passed"></span> <span class="small" id="winText"></span></span></p>
+    <p><span class="k">Deposits</span><span class="v"><span id="tDeps">–</span> <span class="small" id="tDepsSub"></span></span></p>
+    <p><span class="k">Depositors</span><span class="v"><span id="tHolders">–</span> <span class="small" id="tHoldersSub">wallets with a net deposit</span></span></p>
+    <p><span class="k">Highest deposit</span><span class="v"><span id="tBig">–</span> <span class="small" id="tBigSub"></span></span></p>
+    <p><span class="k">Last 24 hours</span><span class="v"><span id="t24">–</span> <span class="small" id="t24Sub"></span></span></p>
+    <p><span class="k">Not yet deposited</span><span class="v"><span id="tLeft">–</span> <span class="small" id="tLeftSub"></span></span></p>
+    <p><span class="k">Vault</span><span class="v" id="lotAddr">–</span></p>
   </div>
 
   <h2>Status</h2>
@@ -91,6 +149,10 @@
     <svg id="chart" role="img" aria-label="Cumulative V1 deposited into the vault over time"></svg>
     <div class="tip" id="tip"></div>
   </div>
+
+  <h2>Deposits by day</h2>
+  <p class="note" id="daysNote"></p>
+  <div class="ascii" id="days">Loading deposits…</div>
 
   <h2 id="history">Deposit history</h2>
   <p class="note" id="histNote"></p>
@@ -109,7 +171,7 @@
   <div id="claims">
     <p><span class="tag" id="claimTag">Not open yet</span>. <span id="claimHead">Claims open after deposits close and the launch transaction runs.</span></p>
     <div id="claimLive" hidden>
-      <div class="meter"><i id="claimBar"></i></div>
+      <p class="ascii" id="claimBar" role="img" aria-label="Share of V2 claimed"></p>
       <span id="claimPct">0%</span> <span class="muted" id="claimNums"></span>
     </div>
     <p class="note wide" id="claimNote"></p>
@@ -197,7 +259,7 @@
   const tok = v => v == null ? null : Number(v / 10n ** 12n) / 1e6;       // 18 decimals -> whole tokens
 
   // ---------- state ----------
-  const S = { supply: null, burned: 0, vaultBal: null, deadline: null, claimsActive: false, claimable: 0, claimed: 0, rootSet: false, claimWindowEnd: 0,
+  const S = { supply: null, burned: 0, vaultBal: null, deadline: null, openTs: 0, claimsActive: false, claimable: 0, claimed: 0, rootSet: false, claimWindowEnd: 0,
     v2Supply: null, head: 0, headTs: 0, lastLogBlock: 0, lastOk: 0, synced: false, syncNote: '' };
   const events = [];                   // { b, ts, k, a, amt, tx, li }
   const seen = new Set();
@@ -236,6 +298,8 @@
     try {
       const j = await (await fetch(CONFIG_URL, { cache: 'no-store' })).json();
       const s = j && j.settings || {};
+      const open = Number(s.depositOpen);                 // unix seconds (as a string); the start of the deposit window
+      if (open > 0) S.openTs = open > 1e12 ? Math.round(open / 1000) : open;
       const isAddr = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
       if (isAddr(s.vault) && isAddr(s.v1)) {
         ADDR = { v1: s.v1, v2: isAddr(s.v2) ? s.v2 : ADDR.v2, vault: s.vault };
@@ -327,6 +391,16 @@
   }
   const link = (href, text, cls) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; if (cls) a.className = cls; return a; };
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  // ASCII bar like [#########...........]: the '#' run is in the accent colour, the rest muted. round picks how a part-cell counts.
+  function asciiBar(frac, cells, round) {
+    const f = Math.max(0, Math.min(1, frac || 0)), on = Math.max(0, Math.min(cells, (round || Math.round)(f * cells)));
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el('span', 'off', '['));
+    if (on) frag.appendChild(el('span', 'on', '#'.repeat(on)));
+    frag.appendChild(el('span', 'off', '.'.repeat(cells - on) + ']'));
+    return frag;
+  }
+  const atLeastOne = x => x > 0 ? Math.max(1, Math.round(x)) : 0;   // any positive amount shows at least one '#'
 
   // ---------- derived numbers ----------
   function derive() {
@@ -374,7 +448,7 @@
     const supply = S.supply;
     if (supply) {
       const lv = Math.max(0, Math.min(1, D.migrated / supply));
-      { const cells = 40, on = Math.round(lv * cells); $('bar').textContent = '[' + '#'.repeat(on) + '.'.repeat(cells - on) + ']'; } $('curTotal').textContent = nf(Math.round(D.migrated)) + ' V1'; $('curSub').textContent = nf(lv * 100, 2) + '% of total supply, net of withdrawals';
+      $('bar').replaceChildren(asciiBar(lv, 40)); $('curTotal').textContent = nf(Math.round(D.migrated)) + ' V1'; $('curSub').textContent = nf(lv * 100, 2) + '% of total supply, net of withdrawals';
       $('plateFoot').textContent = 'Documented live from the vault contract at Base block ' + nf(S.head) + '.';
       const left = Math.max(0, supply - D.migrated - S.burned);
       $('tLeft').textContent = compact(left);
@@ -387,7 +461,7 @@
     $('t24').textContent = (D.in24 >= 0 ? '+' : '−') + compact(Math.abs(D.in24));
     if (supply) $('t24Sub').textContent = 'net V1 deposited · ' + nf(Math.abs(D.in24) / supply * 100, 2) + '% of supply';
     if (D.biggest) { $('tBig').textContent = compact(D.biggest.amt); $('tBigSub').textContent = 'by ' + short(D.biggest.a) + ' · ' + ago(D.biggest.ts); }
-    renderSteps(); renderFeed(); renderBoard(); renderChart(); renderClaims();
+    renderSteps(); renderFeed(); renderBoard(); renderChart(); renderDays(); renderClaims();
     const ok = S.lastOk && Date.now() - S.lastOk < 20000;
     $('liveText').textContent = ok ? (S.syncNote || ('Live. Base block ' + nf(S.head))) : (S.err ? 'Reconnecting (' + S.err + ')' : 'Connecting to Base…');
   }
@@ -430,8 +504,8 @@
       tr.appendChild(el('td', 'n', String(i + 1)));
       const who = el('td', 'mono'); who.appendChild(link(SCAN + '/address/' + a, short(a))); tr.appendChild(who);
       tr.appendChild(el('td', 'n', nf(Math.round(v))));
-      const sh = el('td'), bar = el('span', 'share'); bar.style.width = Math.max(1, Math.round(v / max * 140)) + 'px';
-      sh.appendChild(bar); sh.append(S.supply ? nf(v / S.supply * 100, 2) + '%' : ''); tr.appendChild(sh);
+      const sh = el('td', 'ascii'); sh.appendChild(asciiBar(v / max, 20, atLeastOne));   // scaled to the largest depositor
+      sh.append(S.supply ? '  ' + nf(v / S.supply * 100, 2) + '%' : ''); tr.appendChild(sh);
       frag.appendChild(tr);
     });
     board.replaceChildren(frag);
@@ -496,6 +570,45 @@
   $('chartWrap').addEventListener('pointerleave', () => { $('tip').style.opacity = 0; if (chartGeo) { chartGeo.cross.setAttribute('visibility', 'hidden'); chartGeo.dot.setAttribute('visibility', 'hidden'); } });
   window.addEventListener('resize', () => { dirty = true; });
 
+  // Deposits by day: one line per UTC day since deposits began, newest at the bottom.
+  // Net V1 deposited that day (deposits minus withdrawals); the bar is scaled to the biggest day, a negative day gets an empty bar.
+  function renderDays() {
+    const box = $('days'), byDay = new Map();
+    for (const e of D.sorted) {
+      if (e.k !== 'dep' && e.k !== 'wd') continue;
+      const d = Math.floor(e.ts / 86400);
+      byDay.set(d, (byDay.get(d) || 0) + (e.k === 'dep' ? e.amt : -e.amt));
+    }
+    if (!byDay.size) { box.textContent = S.synced ? 'No deposits yet.' : 'Loading deposits…'; $('daysNote').textContent = ''; return; }
+    let first = Infinity, lastEv = -Infinity, max = 0;
+    for (const [d, v] of byDay) { if (d < first) first = d; if (d > lastEv) lastEv = d; if (v > max) max = v; }
+    let last = Math.floor(Date.now() / 86400000);                    // today (UTC), but not past the closing day
+    if (S.deadline) last = Math.min(last, Math.floor(S.deadline / 86400));
+    last = Math.max(last, lastEv);
+    const rows = [];
+    for (let d = first; d <= last; d++) { const v = byDay.get(d) || 0; rows.push([d, v, compact(v)]); }
+    const w = rows.reduce((m, r) => Math.max(m, r[2].length), 0);
+    const frag = document.createDocumentFragment();
+    rows.forEach(([d, v, s], i) => {
+      const day = new Date(d * 86400000).toLocaleDateString('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' });
+      frag.append((i ? '\n' : '') + day + '  ');
+      frag.appendChild(asciiBar(v > 0 && max > 0 ? v / max : 0, 20, atLeastOne));
+      frag.append('  ' + s.padStart(w));
+    });
+    box.replaceChildren(frag);
+    $('daysNote').textContent = 'Net V1 deposited each UTC day (deposits minus withdrawals), newest at the bottom. Bars are scaled to the biggest day, ' + compact(max) + '.';
+  }
+
+  // Deposit window: how much of the time between deposits opening and the closing time has passed. Called every second.
+  function renderWindow(now) {
+    const open = S.openTs || (D && D.sorted.length ? D.sorted[0].ts : 0);
+    if (!S.deadline || !open || open >= S.deadline) { $('winRow').hidden = true; return; }
+    const done = now >= S.deadline, frac = done ? 1 : Math.max(0, Math.min(1, (now - open) / (S.deadline - open)));
+    $('winRow').hidden = false;
+    $('winBar').replaceChildren(asciiBar(frac, 40, Math.floor));   // rounds down: the bar is only full once deposits close
+    $('winText').textContent = done ? 'Deposits are closed' : nf(Math.floor(frac * 100)) + '% of the deposit window has passed';
+  }
+
   function renderClaims() {
     const box = $('claims'), now = Date.now() / 1000;
     if (S.claimsActive) {
@@ -503,7 +616,7 @@
       $('claimHead').textContent = 'Holders are claiming V2 from the vault, 1 V2 per V1 deposited.';
       $('claimLive').hidden = false;
       const pct = S.claimable ? S.claimed / S.claimable * 100 : 0;
-      $('claimBar').style.width = Math.min(100, pct) + '%'; $('claimPct').textContent = nf(pct, 2) + '% claimed';
+      $('claimBar').replaceChildren(asciiBar(pct / 100, 40)); $('claimPct').textContent = nf(pct, 2) + '% claimed';
       $('claimNums').textContent = compact(S.claimed) + ' of ' + compact(S.claimable) + ' V2 · ' + nf(D.claims) + ' claim transactions';
       $('claimNote').textContent = S.claimWindowEnd ? 'The vault lists its claim window as ending ' + new Date(S.claimWindowEnd * 1000).toLocaleDateString([], { dateStyle: 'long' }) + '.' : '';
     } else {
@@ -538,6 +651,7 @@
     }
     if (dirty) { dirty = false; render(); }
     else if (D) { $('feed').querySelectorAll('[data-ts]').forEach(n => { n.textContent = ago(+n.dataset.ts); }); renderSteps(); }
+    renderWindow(now);
   }
   function ease() {                    // the headline numbers glide to their new values
     if (D && S.supply) {
@@ -566,6 +680,32 @@
     loop();
   })();
 })();
+</script>
+<script>
+// VIEW-MENU-START: shared by every page. Adds "View: Text · Listing" to the bottom of the menu.
+(function () {
+  var links = document.getElementById('links');
+  if (!links || document.getElementById('viewRow')) return;
+  var row = document.createElement('span'); row.id = 'viewRow';
+  row.appendChild(document.createElement('br'));
+  row.appendChild(document.createTextNode('View: '));
+  var names = { text: 'Text', listing: 'Listing' };
+  ['text', 'listing'].forEach(function (v, i) {
+    if (i) row.appendChild(document.createTextNode(' · '));
+    var b = document.createElement('button'); b.type = 'button'; b.dataset.view = v; b.textContent = names[v];
+    b.addEventListener('click', function () {
+      document.documentElement.dataset.view = v;
+      try { localStorage.setItem('surplusTape.view', v); } catch (e) {}
+      sync(); window.dispatchEvent(new Event('resize'));   // charts redraw at the new size
+    });
+    row.appendChild(b);
+  });
+  function sync() {
+    row.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === document.documentElement.dataset.view)); });
+  }
+  links.appendChild(row); sync();
+})();
+// VIEW-MENU-END
 </script>
 </body>
 </html>

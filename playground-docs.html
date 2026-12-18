@@ -28,6 +28,59 @@
   .small { color: var(--muted); }
   .k { display: inline-block; min-width: 9ch; }
 </style>
+<!--VIEW-START: shared by every page; edit once, copy to all four pages -->
+<script>
+  // Two ways to look at the same page: "text" (plain monospace, the default) and "listing" (laid out like an auction lot listing).
+  (function () { var v = 'text'; try { v = localStorage.getItem('surplusTape.view') || 'text'; } catch (e) {} document.documentElement.dataset.view = v === 'listing' ? 'listing' : 'text'; })();
+</script>
+<style>
+  /* ASCII visuals: plain characters, coloured with the accent. Shared by both views. */
+  .ascii { white-space: pre; font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  .ascii .on, .ascii-on { color: var(--accent, var(--link)); }
+
+  /* ---------- Listing view ----------
+     Light: white and blue. Dark: silver and gold. Body text in Arial like a lot listing; numbers and data rows stay monospace. */
+  :root[data-view="listing"] { --bg: #ffffff; --text: #10182b; --muted: #5d6880; --link: #0033cc; --accent: #0033cc; --key: #0033cc;
+    --grid: #c9d3ea; --rule: #c9d3ea; --cell: #eef2fb; --bar-text: #ffffff; --flash: #dfe7ff; }
+  :root[data-view="listing"][data-theme="dark"] { --bg: #0b0b0c; --text: #cfd3d8; --muted: #8b9097; --link: #d9aa2b; --accent: #d9aa2b; --key: #d9aa2b;
+    --grid: #3a3a3c; --rule: #3a3a3c; --cell: #161617; --bar-text: #0b0b0c; --flash: #3a2f0e; }
+  :root[data-view="listing"] body { font: 13.5px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; max-width: 1080px; margin: 0 auto; padding: 10px 14px 60px; }
+  @media (max-width: 700px) { :root[data-view="listing"] body { font-size: 13px; padding: 8px 10px 48px; } }
+  :root[data-view="listing"] h1 { font-size: 20px; line-height: 1.3; padding: 4px 0 8px; margin: 0 0 10px; border-bottom: 2px solid var(--key); }
+  :root[data-view="listing"] h2 { font-size: 13.5px; font-weight: 700; margin: 22px 0 8px; padding: 5px 9px; background: var(--key); color: var(--bar-text); }
+  :root[data-view="listing"] a, :root[data-view="listing"] button { color: var(--key); }
+  :root[data-view="listing"] button:disabled { color: var(--muted); }
+  /* data stays monospace so columns line up */
+  :root[data-view="listing"] pre, :root[data-view="listing"] code, :root[data-view="listing"] td, :root[data-view="listing"] th,
+  :root[data-view="listing"] #feed li, :root[data-view="listing"] #cols, :root[data-view="listing"] #rows li, :root[data-view="listing"] .bar {
+    font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  :root[data-view="listing"] #links:not([hidden]) { display: block; border: 1px solid var(--rule); background: var(--cell); padding: 8px 10px; margin: 6px 0; line-height: 1.9; }
+  :root[data-view="listing"] table { border-collapse: collapse; }
+  :root[data-view="listing"] th, :root[data-view="listing"] td { border: 1px solid var(--rule); padding: 5px 9px; }
+  :root[data-view="listing"] th { background: var(--cell); color: var(--muted); }
+  :root[data-view="listing"] input, :root[data-view="listing"] textarea, :root[data-view="listing"] select { border-color: var(--rule); }
+  :root[data-view="listing"] input:focus, :root[data-view="listing"] textarea:focus { outline-color: var(--key); }
+  :root[data-view="listing"] .box, :root[data-view="listing"] .panel { border: 1px solid var(--rule); padding: 10px; }
+  #viewRow button[aria-pressed="true"] { color: var(--text); text-decoration: none; cursor: default; }
+</style>
+<!--VIEW-END-->
+<style>
+  /* ---------- Docs in listing view: the lists read like a lot's item-details table. Text view is untouched. ---------- */
+  /* the intro line as a shaded notice panel */
+  :root[data-view="listing"] body > p.small { box-sizing: border-box; max-width: 76ch; margin-top: 8px; padding: 6px 10px;
+    border: 1px solid var(--rule); border-left: 3px solid var(--key); background: var(--cell); }
+  /* paragraphs at a readable measure */
+  :root[data-view="listing"] main p, :root[data-view="listing"] main ul { max-width: 76ch; }
+  :root[data-view="listing"] main p { line-height: 1.6; overflow-wrap: break-word; }
+  :root[data-view="listing"] main p + p, :root[data-view="listing"] main ul + p { margin-top: 10px; }
+  /* each list item a ruled row */
+  :root[data-view="listing"] main ul { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid var(--rule); border-bottom: none; }
+  :root[data-view="listing"] main li { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--rule); line-height: 1.55; }
+  /* rows with a label get a shaded label column that runs the full height of the row */
+  :root[data-view="listing"] main li:has(> .k) { display: flex; gap: 10px; padding-left: 0; }
+  :root[data-view="listing"] main li:has(> .k) > .k { flex: 0 0 9ch; margin: -6px 0; padding: 6px 10px; border-right: 1px solid var(--rule);
+    background: var(--cell); color: var(--muted); font-weight: 700; }
+</style>
 </head>
 <body>
   <h1>Surplus playground docs</h1>
@@ -107,6 +160,32 @@
     $('menu').setAttribute('aria-expanded', String(open));
   });
 })();
+</script>
+<script>
+// VIEW-MENU-START: shared by every page. Adds "View: Text · Listing" to the bottom of the menu.
+(function () {
+  var links = document.getElementById('links');
+  if (!links || document.getElementById('viewRow')) return;
+  var row = document.createElement('span'); row.id = 'viewRow';
+  row.appendChild(document.createElement('br'));
+  row.appendChild(document.createTextNode('View: '));
+  var names = { text: 'Text', listing: 'Listing' };
+  ['text', 'listing'].forEach(function (v, i) {
+    if (i) row.appendChild(document.createTextNode(' · '));
+    var b = document.createElement('button'); b.type = 'button'; b.dataset.view = v; b.textContent = names[v];
+    b.addEventListener('click', function () {
+      document.documentElement.dataset.view = v;
+      try { localStorage.setItem('surplusTape.view', v); } catch (e) {}
+      sync(); window.dispatchEvent(new Event('resize'));   // charts redraw at the new size
+    });
+    row.appendChild(b);
+  });
+  function sync() {
+    row.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === document.documentElement.dataset.view)); });
+  }
+  links.appendChild(row); sync();
+})();
+// VIEW-MENU-END
 </script>
 </body>
 </html>

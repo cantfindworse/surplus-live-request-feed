@@ -42,13 +42,71 @@
   #rowswrap { margin-top: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   #rows { list-style: none; margin: 0; padding: 0; width: max-content; }
   #rows li { white-space: pre; }
+  /* ASCII bars: busiest models and the snapshot cycle. Long lines scroll sideways inside their own block. */
+  #busiest, #cycle { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #busiest:not(:empty) { margin: 6px 0; }
 </style>
 
+<!--VIEW-START: shared by every page; edit once, copy to all four pages -->
+<script>
+  // Two ways to look at the same page: "text" (plain monospace, the default) and "listing" (laid out like an auction lot listing).
+  (function () { var v = 'text'; try { v = localStorage.getItem('surplusTape.view') || 'text'; } catch (e) {} document.documentElement.dataset.view = v === 'listing' ? 'listing' : 'text'; })();
+</script>
+<style>
+  /* ASCII visuals: plain characters, coloured with the accent. Shared by both views. */
+  .ascii { white-space: pre; font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  .ascii .on, .ascii-on { color: var(--accent, var(--link)); }
+
+  /* ---------- Listing view ----------
+     Light: white and blue. Dark: silver and gold. Body text in Arial like a lot listing; numbers and data rows stay monospace. */
+  :root[data-view="listing"] { --bg: #ffffff; --text: #10182b; --muted: #5d6880; --link: #0033cc; --accent: #0033cc; --key: #0033cc;
+    --grid: #c9d3ea; --rule: #c9d3ea; --cell: #eef2fb; --bar-text: #ffffff; --flash: #dfe7ff; }
+  :root[data-view="listing"][data-theme="dark"] { --bg: #0b0b0c; --text: #cfd3d8; --muted: #8b9097; --link: #d9aa2b; --accent: #d9aa2b; --key: #d9aa2b;
+    --grid: #3a3a3c; --rule: #3a3a3c; --cell: #161617; --bar-text: #0b0b0c; --flash: #3a2f0e; }
+  :root[data-view="listing"] body { font: 13.5px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; max-width: 1080px; margin: 0 auto; padding: 10px 14px 60px; }
+  @media (max-width: 700px) { :root[data-view="listing"] body { font-size: 13px; padding: 8px 10px 48px; } }
+  :root[data-view="listing"] h1 { font-size: 20px; line-height: 1.3; padding: 4px 0 8px; margin: 0 0 10px; border-bottom: 2px solid var(--key); }
+  :root[data-view="listing"] h2 { font-size: 13.5px; font-weight: 700; margin: 22px 0 8px; padding: 5px 9px; background: var(--key); color: var(--bar-text); }
+  :root[data-view="listing"] a, :root[data-view="listing"] button { color: var(--key); }
+  :root[data-view="listing"] button:disabled { color: var(--muted); }
+  /* data stays monospace so columns line up */
+  :root[data-view="listing"] pre, :root[data-view="listing"] code, :root[data-view="listing"] td, :root[data-view="listing"] th,
+  :root[data-view="listing"] #feed li, :root[data-view="listing"] #cols, :root[data-view="listing"] #rows li, :root[data-view="listing"] .bar {
+    font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  :root[data-view="listing"] #links:not([hidden]) { display: block; border: 1px solid var(--rule); background: var(--cell); padding: 8px 10px; margin: 6px 0; line-height: 1.9; }
+  :root[data-view="listing"] table { border-collapse: collapse; }
+  :root[data-view="listing"] th, :root[data-view="listing"] td { border: 1px solid var(--rule); padding: 5px 9px; }
+  :root[data-view="listing"] th { background: var(--cell); color: var(--muted); }
+  :root[data-view="listing"] input, :root[data-view="listing"] textarea, :root[data-view="listing"] select { border-color: var(--rule); }
+  :root[data-view="listing"] input:focus, :root[data-view="listing"] textarea:focus { outline-color: var(--key); }
+  :root[data-view="listing"] .box, :root[data-view="listing"] .panel { border: 1px solid var(--rule); padding: 10px; }
+  #viewRow button[aria-pressed="true"] { color: var(--text); text-decoration: none; cursor: default; }
+</style>
+<!--VIEW-END-->
+<style>
+  /* This page in the listing view: the headline rate reads like a lot's current price; the feed and the chart table get ruled rows. */
+  :root[data-view="listing"] #speed b { display: block; font-size: 26px; line-height: 1.2; font-weight: 700; color: var(--key); margin: 2px 0 4px; }
+  @media (max-width: 700px) { :root[data-view="listing"] #speed b { font-size: 22px; } }
+  :root[data-view="listing"] #glance:has(> div:not(:empty)) { border: 1px solid var(--rule); background: var(--cell); padding: 8px 10px; margin: 10px 0; }
+  :root[data-view="listing"] #busiest:not(:empty) { margin: 0; }
+  :root[data-view="listing"] #busiest:not(:empty) + #cycle:not(:empty) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  :root[data-view="listing"] #busiest .label { font-weight: 700; color: var(--text); }
+  :root[data-view="listing"] #table, :root[data-view="listing"] #rowswrap { border: 1px solid var(--rule); max-width: 100%; box-sizing: border-box; }
+  :root[data-view="listing"] #cols { background: var(--cell); padding: 5px 9px; border-bottom: 1px solid var(--rule); font-weight: 700; }
+  :root[data-view="listing"] #feed li, :root[data-view="listing"] #rows li { padding: 3px 9px; border-bottom: 1px solid var(--rule); }
+  :root[data-view="listing"] #feed li:last-child, :root[data-view="listing"] #rows li:last-child { border-bottom: 0; }
+  :root[data-view="listing"] #rows { min-width: 100%; }
+  :root[data-view="listing"] #rows li.small { background: var(--cell); padding-top: 5px; padding-bottom: 5px; font-weight: 700; }
+</style>
 </head>
 <body>
   <h1 id="title">Surplus live request feed</h1>
   <p id="speed">Connecting…</p>
   <p class="small" id="totals"></p>
+  <div id="glance">
+    <div class="small ascii" id="busiest"></div>
+    <div class="small ascii" id="cycle"></div>
+  </div>
   <p class="small" id="status"></p>
   <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
   <p id="links" hidden><button id="goFeed" type="button">Live requests</button><br><button id="goChart" type="button">Intelligence vs price</button><br><a href="migration.html">Migration tracker</a><br><a href="playground.html">Playground</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
@@ -113,6 +171,14 @@
     for (let i = 0; i < 10; i++) { const v = B32.indexOf(id[i].toUpperCase()); if (v < 0) return null; n = n * 32 + v; }
     return n > 1.4e12 && n < 4e12 ? n : null;
   };
+  // ASCII bars in the migration tracker's style: '#' filled, '.' empty.
+  const filled = (frac, n) => Math.max(0, Math.min(n, Math.round((Number.isFinite(frac) ? frac : 0) * n)));
+  const barText = (frac, n) => { const k = filled(frac, n); return '#'.repeat(k) + '.'.repeat(n - k); };
+  function barNodes(frac, n) {         // "[####......]" with the '#' run in the accent colour
+    const k = filled(frac, n);
+    const on = document.createElement('span'); on.className = 'on'; on.textContent = '#'.repeat(k);
+    return ['[', on, '.'.repeat(n - k) + ']'];
+  }
 
   // ---------- fetching ----------
   async function getJson(url) {
@@ -183,6 +249,7 @@
         top: ms.filter(m => m.requests_24h > 0).sort((a, b) => b.requests_24h - a.requests_24h).slice(0, BOOK_MODELS).map(m => m.model)
       };
       markets = ms; marketsAt = Date.now();
+      drawBusiest(ms, req);
       if (first) pollBooks();
       drawChart();
     } catch (e) { /* totals are optional; the feed keeps running */ }
@@ -204,7 +271,7 @@
 
   // ---------- the scrolling feed ----------
   // Column order chosen by the owner: the request and its cost first, then the extra detail.
-  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['paid', 11], ['in', 11], ['out', 9], ['off', 8], ['~time', 9], ['trusted', 9], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['sellers', 9], ['wait', 0]];
+  const COLS = [['requested', 10], ['model', 38], ['route', 30], ['paid', 11], ['in', 11], ['out', 9], ['off', 13], ['~time', 9], ['trusted', 9], ['saved', 11], ['vs best', 9], ['list', 11], ['$/1M', 9], ['sellers', 9], ['wait', 0]];
   $('cols').textContent = COLS.map(([n, w]) => (n + '  ').padEnd(w)).join('');
 
   function lineFor(f) {
@@ -214,7 +281,8 @@
     let list = f.list;
     if (list == null && r && (r.din || r.dout)) list = (f.inTok * r.din + f.outTok * r.dout) / 1e6;
     const pct = list > 0 ? (1 - f.cost / list) * 100 : null;
-    const off = pct == null ? '' : (pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%';
+    // The discount, then a 5-cell bar of it: "98%   #####", "46%   ##...".
+    const off = pct == null ? '' : ((pct > 99 && pct < 100 ? pct.toFixed(1) : Math.round(pct)) + '%').padEnd(5) + ' ' + barText(pct / 100, 5);
     const saved = list > 0 && list >= f.cost ? usd(list - f.cost) : '';
     // How this request's discount compares with the best discount on offer for the model right now, in percentage points.
     const gap = pct != null && r && r.bestOff != null ? Math.round(pct - r.bestOff) : null;
@@ -339,6 +407,33 @@
         history.length + ' shown, ' + queue.length + ' waiting' + (queue.length ? ' (scroll up at the top to pull them in sooner)' : '') + '. Next snapshot ' + (eta > 0 ? 'in about ' + dur(eta) : 'due any moment') + '.';
     }
     $('status').textContent = s;
+
+    // How far through the 15-minute snapshot cycle we are: "next snapshot [#####...............] in 6m 12s".
+    const cyc = $('cycle');
+    cyc.textContent = '';
+    if (started && lastOk && now - lastOk <= 15000) {
+      const left = nextExpected() - now;
+      cyc.append('next snapshot ', ...barNodes(1 - left / CADENCE_MS, 20), ' ' + (left > 0 ? 'in ' + dur(left) : 'due any moment'));
+    }
+  }
+
+  // The five busiest models over the last 24 hours, each with a 30-cell bar scaled to the busiest one.
+  function drawBusiest(ms, total) {
+    const box = $('busiest');
+    box.textContent = '';
+    const top = ms.filter(m => Number(m.requests_24h) > 0).sort((a, b) => Number(b.requests_24h) - Number(a.requests_24h)).slice(0, 5);
+    if (!top.length || !(total > 0)) return;
+    const max = Number(top[0].requests_24h);
+    const w = Math.min(38, Math.max(...top.map(m => String(m.model).length)));
+    const label = document.createElement('span'); label.className = 'label'; label.textContent = 'Busiest models, last 24 hours';
+    box.append(label);
+    for (const m of top) {
+      const n = Number(m.requests_24h), rps = n / 86400;
+      const name = String(m.model).length > w ? String(m.model).slice(0, w - 1) + '…' : String(m.model).padEnd(w);
+      const share = (n / total * 100).toFixed(1).padStart(5) + '%';
+      const speed = (rps >= 100 ? nf0.format(rps) : rps.toFixed(rps >= 10 ? 1 : 2)).padStart(6) + ' req/s';
+      box.append('\n' + name + '  ', ...barNodes(n / max, 30), '  ' + share + '  ' + speed);
+    }
   }
 
   // ---------- intelligence vs price chart ----------
@@ -491,14 +586,15 @@
     svg.setAttribute('aria-label', 'Scatter chart of intelligence score against best price for ' + out.length + ' models. The table below lists every model.');
 
     // the same data as text
-    const cols = [['', 2], ['model', 44], ['intelligence', 14], ['price/1M', 13], ['input/1M', 13], ['output/1M', 13], ['best off', 10], ['sellers', 0]];
+    const topScore = Math.max(...out.map(p => p.score));   // the intelligence bar is scaled to the smartest model
+    const cols = [['', 2], ['model', 44], ['intelligence', 18], ['price/1M', 13], ['input/1M', 13], ['output/1M', 13], ['best off', 10], ['sellers', 0]];
     const line = v => v.map((s, i) => (s + '  ').padEnd(cols[i][1])).join('');
     const frag = document.createDocumentFragment();
     const head = document.createElement('li'); head.className = 'small'; head.textContent = line(cols.map(c => c[0]));
     frag.append(head);
     for (const p of [...out].sort((a, b) => b.score - a.score || a.price - b.price)) {
       const li = document.createElement('li');
-      li.textContent = line([p.front ? '*' : '', p.name, String(p.score), priceFmt(p.price), priceFmt(p.inp), priceFmt(p.outp), p.off == null ? '' : pctFmt(p.off), p.sellers == null ? '' : String(p.sellers)]);
+      li.textContent = line([p.front ? '*' : '', p.name, String(p.score).padEnd(5) + ' ' + barText(topScore > 0 ? p.score / topScore : 0, 10), priceFmt(p.price), priceFmt(p.inp), priceFmt(p.outp), p.off == null ? '' : pctFmt(p.off), p.sellers == null ? '' : String(p.sellers)]);
       frag.append(li);
     }
     $('rows').append(frag);
@@ -537,7 +633,7 @@
     const chart = view === 'chart';
     $('chartview').hidden = !chart;
     $('title').textContent = document.title = chart ? 'Surplus intelligence vs price' : 'Surplus live request feed';
-    for (const id of ['speed', 'totals', 'status', 'table', 'more']) $(id).hidden = chart;   // the request counts belong to the feed
+    for (const id of ['speed', 'totals', 'glance', 'status', 'table', 'more']) $(id).hidden = chart;   // the request counts belong to the feed
     setMenu(false);                                      // picking a page puts the menu away
     try { window.history.replaceState(null, '', chart ? '#chart' : location.pathname + location.search); } catch (e) {}
     if (chart) {
@@ -573,6 +669,32 @@
 
   pollFeed(); pollMarkets(); setInterval(tick, 1000); tick();
 })();
+</script>
+<script>
+// VIEW-MENU-START: shared by every page. Adds "View: Text · Listing" to the bottom of the menu.
+(function () {
+  var links = document.getElementById('links');
+  if (!links || document.getElementById('viewRow')) return;
+  var row = document.createElement('span'); row.id = 'viewRow';
+  row.appendChild(document.createElement('br'));
+  row.appendChild(document.createTextNode('View: '));
+  var names = { text: 'Text', listing: 'Listing' };
+  ['text', 'listing'].forEach(function (v, i) {
+    if (i) row.appendChild(document.createTextNode(' · '));
+    var b = document.createElement('button'); b.type = 'button'; b.dataset.view = v; b.textContent = names[v];
+    b.addEventListener('click', function () {
+      document.documentElement.dataset.view = v;
+      try { localStorage.setItem('surplusTape.view', v); } catch (e) {}
+      sync(); window.dispatchEvent(new Event('resize'));   // charts redraw at the new size
+    });
+    row.appendChild(b);
+  });
+  function sync() {
+    row.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === document.documentElement.dataset.view)); });
+  }
+  links.appendChild(row); sync();
+})();
+// VIEW-MENU-END
 </script>
 </body>
 </html>
