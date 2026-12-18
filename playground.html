@@ -144,7 +144,7 @@
   function showModel() {
     const m = models.get($('model').value.trim());
     if (!models.size) return;
-    if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models. Click the box to see them all, or type to search, then pick one.'; return; }
+    if (!m) { $('modelInfo').textContent = nf0.format(models.size) + ' models' + (ranked ? ', busiest on Surplus in the last 24 hours first' : '') + '. Click the box to see them all, or type to search, then pick one.'; return; }
     $('modelInfo').textContent = m.name + '. ' + (m.kind === 'image' ? 'Makes an image from your prompt. Listed price: ' + priceOf(m) + '.'
       : 'Listed price per 1M tokens: ' + priceOf(m) + '.' + (m.context ? ' Context: ' + nf0.format(m.context) + ' tokens.' : ''));
     try { localStorage.setItem('surplusPlayground.model', $('model').value.trim()); } catch (e) {}
@@ -168,13 +168,14 @@
       try { last = localStorage.getItem('surplusPlayground.model') || ''; } catch (e) {}
       if (!$('model').value && models.has(last)) $('model').value = last;
       showModel();
+      loadDemand();
     } catch (e) {
       $('model').placeholder = 'Type a model name';
       $('modelInfo').textContent = 'The model list could not be loaded (' + e.message + '). You can still type a model name.';
     }
   }
   // The dropdown: click the box to see every model, type to narrow it, click or press Enter to pick.
-  let shown = [], active = -1;
+  let shown = [], active = -1, ranked = false;
   function openList(filter) {
     const words = (filter ? $('model').value : '').toLowerCase().split(/\s+/).filter(Boolean);
     shown = [...models].filter(([id, m]) => { const hay = (id + ' ' + m.name).toLowerCase(); return words.every(w => hay.includes(w)); });
@@ -183,7 +184,7 @@
     shown.forEach(([id, m], i) => {
       const row = document.createElement('div'), price = document.createElement('span');
       row.setAttribute('role', 'option'); row.dataset.i = i; row.textContent = m.name + '  ';
-      price.textContent = id + '  ' + (m.kind === 'image' ? 'image  ' : '') + priceOf(m);
+      price.textContent = id + '  ' + (m.kind === 'image' ? 'image  ' : '') + priceOf(m) + (m.req ? '  ' + busy(m.req) + ' requests in 24h' : '');
       row.append(price); if (i === active) row.className = 'on';
       frag.append(row);
     });
@@ -205,6 +206,21 @@
     const rows = $('modelList').children;
     for (let i = 0; i < rows.length; i++) rows[i].className = i === active ? 'on' : '';
     rows[active].scrollIntoView({ block: 'nearest' });
+  }
+  // Busiest first: the market API says how many requests each model served in the last 24 hours.
+  const busy = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'K' : String(n);
+  async function loadDemand() {
+    try {
+      const res = await fetch('https://api.surplusintelligence.ai/api/markets');
+      if (!res.ok) return;
+      for (const m of (await res.json()).markets || []) { const mine = m && models.get(m.model); if (mine) mine.req = Number(m.requests_24h) || 0; }
+      const sorted = [...models].sort((a, b) => (b[1].req || 0) - (a[1].req || 0) || a[1].name.localeCompare(b[1].name));
+      models.clear();
+      for (const [id, m] of sorted) models.set(id, m);
+      ranked = true;
+      if (!$('modelList').hidden) openList($('model').value.trim() !== '' && !models.has($('model').value.trim()));
+      showModel();
+    } catch (e) { /* the list stays in name order */ }
   }
   $('model').addEventListener('focus', () => openList(false));      // show every model first; typing narrows it
   $('model').addEventListener('click', () => { if ($('modelList').hidden) openList(false); });
