@@ -39,9 +39,9 @@
 
   #steps span { color: var(--muted); }
   #steps .done { text-decoration: line-through; }
-  #steps .now { color: var(--text); font-weight: bold; }
+  #steps .now { color: var(--text); }
 
-  .chart-wrap { position: relative; margin-top: 8px; max-width: 1000px; }
+  .chart-wrap { position: relative; margin-top: 8px; max-width: 1100px; }
   #chart { width: 100%; height: 260px; display: block; overflow: visible; touch-action: pan-y; }
   #chart .grid { stroke: var(--grid); stroke-width: 1; }
   #chart .axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
@@ -51,6 +51,7 @@
   #chart .pt { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
   .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--muted); padding: 6px 8px; white-space: nowrap;
     transform: translate(-50%, -120%); opacity: 0; z-index: 2; }
+  .tip b { font-weight: normal; }
 
   .meter { height: 8px; border: 1px solid var(--accent); max-width: 60ch; margin: 4px 0; }
   .meter i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -82,7 +83,7 @@
   </div>
 
   <h2>Status</h2>
-  <p id="steps"><span id="st1">1. Deposits open</span> › <span id="st2">2. Deposits close</span> › <span id="st3">3. Claims list committed</span> › <span id="st4">4. Claims open</span></p>
+  <p id="steps" class="wide"><span id="st1">1. Deposits open</span> › <span id="st2">2. Deposits close</span> › <span id="st3">3. Claims list committed</span> › <span id="st4">4. Claims open</span></p>
 
   <h2>Accumulated deposits</h2>
   <p class="note" id="chartNote"></p>
@@ -109,7 +110,7 @@
     <p><span class="tag" id="claimTag">Not open yet</span>. <span id="claimHead">Claims open after deposits close and the launch transaction runs.</span></p>
     <div id="claimLive" hidden>
       <div class="meter"><i id="claimBar"></i></div>
-      <b id="claimPct">0%</b> <span class="muted" id="claimNums"></span>
+      <span id="claimPct">0%</span> <span class="muted" id="claimNums"></span>
     </div>
     <p class="note wide" id="claimNote"></p>
   </div>
