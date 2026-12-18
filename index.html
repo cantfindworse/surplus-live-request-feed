@@ -52,7 +52,7 @@
   <p class="small" id="totals"></p>
   <p class="small" id="status"></p>
   <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
-  <p id="links" hidden><button id="goFeed" type="button">Live requests</button><br><button id="goChart" type="button">Intelligence vs price</button><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
+  <p id="links" hidden><button id="goFeed" type="button">Live requests</button><br><button id="goChart" type="button">Intelligence vs price</button><br><a href="migration.html">Migration tracker</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
   <div id="table"><div>
     <p class="small" id="cols"></p>
     <ul id="feed" aria-live="off"></ul>
@@ -373,6 +373,7 @@
       }
       if (!map.size) throw new Error('no scores in the list');
       scores = map; scoresAt = Date.now(); scoresError = '';
+      try { localStorage.setItem('surplusTape.scores', JSON.stringify({ at: scoresAt, list: [...map] })); } catch (e) {}
     } catch (e) { scoresError = e.message; setTimeout(loadScores, 30000); }
     scoresBusy = false;
     drawChart();
@@ -564,6 +565,11 @@
   $('plot').addEventListener('pointermove', showTip);
   $('plot').addEventListener('pointerdown', showTip);
   $('plot').addEventListener('pointerleave', hideTip);
+  try {                                // scores from the last visit let the chart draw at once; they are refreshed when 6 hours old
+    const c = JSON.parse(localStorage.getItem('surplusTape.scores') || 'null');
+    if (c && Array.isArray(c.list) && c.list.length && Date.now() - c.at < 7 * 86400e3) { scores = new Map(c.list); scoresAt = c.at; }
+  } catch (e) {}
+  setTimeout(loadScores, 4000);        // fetched in the background so the chart opens without a wait
   if (location.hash === '#chart') setView('chart');
 
   pollFeed(); pollMarkets(); setInterval(tick, 1000); tick();

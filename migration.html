@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surplus migration tracker</title>
+<style>
+  /* Same plain look as the live request feed: one monospace size, blue links, muted notes. */
+  :root { --bg: #ffffff; --text: #000000; --muted: #666666; --link: #0000ee; --accent: #0b6bcb; --grid: #dcdcdc; --flash: #dfe7ff; }
+  :root[data-theme="dark"] { --bg: #000000; --text: #e6e6e6; --muted: #999999; --link: #8ab4f8; --accent: #3b9dff; --grid: #2b2b2b; --flash: #17304f; }
+  html, body { background: var(--bg); color: var(--text); }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body { margin: 12px; font: 13px/1.5 ui-monospace, Consolas, "Courier New", monospace; }
+  @media (max-width: 700px) { body { font-size: 12px; margin: 10px; } }
+  [hidden] { display: none !important; }
+  h1, h2 { font-size: 13px; font-weight: bold; margin: 0; }
+  h2 { margin-top: 12px; }
+  p { margin: 0; }
+  p.wide { max-width: 110ch; }
+  button { font: inherit; background: none; border: none; padding: 0; margin: 0; color: var(--link); cursor: pointer; text-decoration: underline; }
+  a { color: var(--link); }
+  .small, .muted, .sub, .note { color: var(--muted); }
+  .gap { margin-top: 12px; }
+  .bar { white-space: pre; color: var(--accent); overflow: hidden; }
+
+  /* Tables are plain columns of text, like the feed. */
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; }
+  th, td { text-align: left; vertical-align: top; padding: 0 2ch 0 0; font-weight: normal; white-space: nowrap; }
+  th { color: var(--muted); }
+  td.n, th.n { text-align: right; }
+  /* Label, value, note on one line; a long line wraps under the value, not under the label. */
+  .spec p { padding-left: 19ch; text-indent: -19ch; overflow-wrap: anywhere; max-width: 110ch; }
+  .spec .k { display: inline-block; width: 19ch; text-indent: 0; color: var(--muted); }
+  .hist tr.fresh td { animation: flash 2.4s ease-out; }
+  @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+  .hist td.kind-wd { color: var(--muted); }
+  .share { display: inline-block; height: 8px; background: var(--accent); vertical-align: middle; margin-right: 1ch; min-width: 1px; }
+
+  #steps span { color: var(--muted); }
+  #steps .done { text-decoration: line-through; }
+  #steps .now { color: var(--text); font-weight: bold; }
+
+  .chart-wrap { position: relative; margin-top: 8px; max-width: 1000px; }
+  #chart { width: 100%; height: 260px; display: block; overflow: visible; touch-action: pan-y; }
+  #chart .grid { stroke: var(--grid); stroke-width: 1; }
+  #chart .axis { fill: var(--muted); font-size: 11px; font-family: inherit; }
+  #chart .area { fill: var(--accent); fill-opacity: .1; }
+  #chart .lineP { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+  #chart .cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+  #chart .pt { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--muted); padding: 6px 8px; white-space: nowrap;
+    transform: translate(-50%, -120%); opacity: 0; z-index: 2; }
+
+  .meter { height: 8px; border: 1px solid var(--accent); max-width: 60ch; margin: 4px 0; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .contracts span { display: inline-block; min-width: 40ch; margin-right: 2ch; color: var(--muted); }
+  .contracts code { font: inherit; overflow-wrap: anywhere; }
+  @media (prefers-reduced-motion: reduce) { .hist tr.fresh td { animation: none; } }
+</style>
+</head>
+<body>
+  <h1>Surplus migration tracker</h1>
+  <p class="wide">The SURPLUS V1 to V2 migration vault on Base, 1:1. Deposits are accepted until closing time.</p>
+  <p class="small" id="liveText">Connecting to Base…</p>
+  <p><button id="menu" type="button" aria-expanded="false" aria-controls="links">Menu</button> · <button id="theme" type="button">Dark mode</button></p>
+  <p id="links" hidden><a href="./">Live requests</a><br><a href="./#chart">Intelligence vs price</a><br><a href="migration.html">Migration tracker</a><br><a href="https://x.com/worse0x" target="_blank" rel="noopener">X: @worse0x</a></p>
+
+  <p class="gap"><b><span id="pct">–</span>% of all V1 is now in the vault.</b> <span id="tokens">–</span> <span class="small" id="tokensSub"></span></p>
+  <p class="bar" id="bar" role="img" aria-label="Share of supply migrated"></p>
+  <p class="small" id="plateFoot">Reading the vault…</p>
+
+  <div class="spec gap">
+    <p><span class="k">Current total</span><span id="curTotal">–</span> <span class="small" id="curSub">V1 deposited, net of withdrawals</span></p>
+    <p id="count"><span class="k" id="countTitle">Time remaining</span><span><span id="cd">–</span>d <span id="ch">–</span>:<span id="cm">–</span>:<span id="cs">–</span></span> <span class="small" id="deadline">Reading the closing time from the vault…</span></p>
+    <p><span class="k">Deposits</span><span id="tDeps">–</span> <span class="small" id="tDepsSub"></span></p>
+    <p><span class="k">Depositors</span><span id="tHolders">–</span> <span class="small" id="tHoldersSub">wallets with a net deposit</span></p>
+    <p><span class="k">Highest deposit</span><span id="tBig">–</span> <span class="small" id="tBigSub"></span></p>
+    <p><span class="k">Last 24 hours</span><span id="t24">–</span> <span class="small" id="t24Sub"></span></p>
+    <p><span class="k">Not yet deposited</span><span id="tLeft">–</span> <span class="small" id="tLeftSub"></span></p>
+    <p><span class="k">Vault</span><span id="lotAddr">–</span></p>
+  </div>
+
+  <h2>Status</h2>
+  <p id="steps"><span id="st1">1. Deposits open</span> › <span id="st2">2. Deposits close</span> › <span id="st3">3. Claims list committed</span> › <span id="st4">4. Claims open</span></p>
+
+  <h2>Accumulated deposits</h2>
+  <p class="note" id="chartNote"></p>
+  <div class="chart-wrap" id="chartWrap">
+    <svg id="chart" role="img" aria-label="Cumulative V1 deposited into the vault over time"></svg>
+    <div class="tip" id="tip"></div>
+  </div>
+
+  <h2 id="history">Deposit history</h2>
+  <p class="note" id="histNote"></p>
+  <div class="scroll"><table class="hist">
+    <thead><tr><th>Time</th><th>Type</th><th>Wallet</th><th class="n">Amount (V1)</th><th class="n">Running total</th><th>Receipt</th></tr></thead>
+    <tbody id="feed"><tr><td colspan="6" class="muted">Loading deposits…</td></tr></tbody>
+  </table></div>
+
+  <h2>Largest depositors</h2>
+  <div class="scroll"><table class="hist">
+    <thead><tr><th class="n">#</th><th>Wallet</th><th class="n">Net deposited (V1)</th><th>Share of supply</th></tr></thead>
+    <tbody id="board"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+  </table></div>
+
+  <h2>V2 claims</h2>
+  <div id="claims">
+    <p><span class="tag" id="claimTag">Not open yet</span>. <span id="claimHead">Claims open after deposits close and the launch transaction runs.</span></p>
+    <div id="claimLive" hidden>
+      <div class="meter"><i id="claimBar"></i></div>
+      <b id="claimPct">0%</b> <span class="muted" id="claimNums"></span>
+    </div>
+    <p class="note wide" id="claimNote"></p>
+  </div>
+
+  <h2>Contracts</h2>
+  <div class="contracts scroll" id="contracts"></div>
+
+  <p class="small wide gap" id="foot">Read-only. Everything on this page is read straight from the Base blockchain and Surplus's public migration config. It cannot move tokens and never asks for a wallet. Not affiliated with Surplus Intelligence.</p>
+
+<script>
+(() => {
+  // ---------- configuration ----------
+  const CONFIG_URL = 'https://api.surplusintelligence.ai/api/token-migration/config';
+  let ADDR = { v1: '0xC52aeDec3374422d7510E294cfAa90799595CBa3', v2: '0x5F29BF1588AD90060A5fA99950Da88cA60b9F03B', vault: '0x0d2AdcD89635cF12cf814269d771Cf50c81DB5e8' };
+  let extraAddrs = {};
+  const RPCS = ['https://base-rpc.publicnode.com', 'https://mainnet.base.org'];
+  const LOG_RPC = 'https://base-rpc.publicnode.com';
+  const LOG_SPAN = 50000;              // widest block range the public RPC accepts per request
+  const POLL_MS = 4000;
+  const DEAD = '0x000000000000000000000000000000000000dEaD';
+  const SCAN = 'https://basescan.org';
+  // Deposit history is kept up to date in history.json by this repository's scheduled job (update-history.mjs).
+  const HISTORY_URL = 'history.json';
+  const BAKED = { toBlock: 61628000, ev: [] };   // if that file cannot be read, history is read from the chain, from just before the vault's first deposit; anything newer than the file is always read from the chain
+
+  const $ = id => document.getElementById(id);
+
+  // ---------- keccak-256 (for function selectors and event topics; no outside libraries) ----------
+  const RC = [0x1n,0x8082n,0x800000000000808an,0x8000000080008000n,0x808bn,0x80000001n,0x8000000080008081n,0x8000000000008009n,0x8an,0x88n,0x80008009n,0x8000000an,0x8000808bn,0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,0x8000000000008002n,0x8000000000000080n,0x800an,0x800000008000000an,0x8000000080008081n,0x8000000000008080n,0x80000001n,0x8000000080008008n];
+  const ROT = [0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14];
+  const M64 = (1n << 64n) - 1n;
+  const rol = (v, n) => n ? ((v << BigInt(n)) | (v >> BigInt(64 - n))) & M64 : v;
+  function keccak(str) {
+    const b = new TextEncoder().encode(str), rate = 136, len = Math.ceil((b.length + 1) / rate) * rate, p = new Uint8Array(len);
+    p.set(b); p[b.length] ^= 0x01; p[len - 1] ^= 0x80;
+    const A = new Array(25).fill(0n);
+    for (let o = 0; o < len; o += rate) {
+      for (let i = 0; i < 17; i++) { let w = 0n; for (let j = 7; j >= 0; j--) w = (w << 8n) | BigInt(p[o + i * 8 + j]); A[i] ^= w; }
+      for (let r = 0; r < 24; r++) {
+        const C = [0,1,2,3,4].map(x => A[x] ^ A[x+5] ^ A[x+10] ^ A[x+15] ^ A[x+20]);
+        for (let x = 0; x < 5; x++) { const D = C[(x+4)%5] ^ rol(C[(x+1)%5], 1); for (let y = 0; y < 25; y += 5) A[x+y] ^= D; }
+        const B = new Array(25);
+        for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) B[y + 5 * ((2*x + 3*y) % 5)] = rol(A[x + 5*y], ROT[x + 5*y]);
+        for (let x = 0; x < 5; x++) for (let y = 0; y < 25; y += 5) A[x+y] = B[x+y] ^ ((~B[(x+1)%5 + y]) & M64 & B[(x+2)%5 + y]);
+        A[0] ^= RC[r];
+      }
+    }
+    let h = '';
+    for (let i = 0; i < 4; i++) { let w = A[i]; for (let j = 0; j < 8; j++) { h += (w & 0xffn).toString(16).padStart(2, '0'); w >>= 8n; } }
+    return '0x' + h;
+  }
+  const sel = sig => keccak(sig).slice(0, 10);
+  const TOPIC = {
+    dep: keccak('DepositIssued(address,uint256,uint256)'), wd: keccak('LedgerWithdrawn(address,uint256)'),
+    claim: keccak('ClaimPaid(uint256,address,uint256)'), pro: keccak('ProRataClaimed(address,uint256)')
+  };
+  const SEL = {
+    totalSupply: sel('totalSupply()'), balanceOf: sel('balanceOf(address)'), deadline: sel('DEPOSIT_DEADLINE()'),
+    claimsActive: sel('claimsActive()'), totalClaimable: sel('totalClaimable()'), totalClaimed: sel('totalClaimedAmount()'),
+    root: sel('root()'), claimWindowEnd: sel('claimWindowEnd()')
+  };
+  const padAddr = a => a.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+
+  // ---------- RPC ----------
+  async function rpcBatch(calls, urls) {
+    let lastErr;
+    for (const url of urls || RPCS) {
+      try {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(calls.map((c, i) => ({ jsonrpc: '2.0', id: i, method: c[0], params: c[1] }))) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const j = await res.json();
+        if (!Array.isArray(j)) throw new Error(j && j.error ? j.error.message : 'bad response');
+        const out = new Array(calls.length).fill(null);
+        for (const r of j) if (r && r.error == null && typeof r.id === 'number') out[r.id] = r.result;
+        if (out.every(v => v == null)) throw new Error((j[0] && j[0].error && j[0].error.message) || 'no results');
+        return out;
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('RPC unavailable');
+  }
+  const call = (to, data) => ['eth_call', [{ to, data }, 'latest']];
+  const big = h => (h && h !== '0x') ? BigInt(h) : null;
+  const tok = v => v == null ? null : Number(v / 10n ** 12n) / 1e6;       // 18 decimals -> whole tokens
+
+  // ---------- state ----------
+  const S = { supply: null, burned: 0, vaultBal: null, deadline: null, claimsActive: false, claimable: 0, claimed: 0, rootSet: false, claimWindowEnd: 0,
+    v2Supply: null, head: 0, headTs: 0, lastLogBlock: 0, lastOk: 0, synced: false, syncNote: '' };
+  const events = [];                   // { b, ts, k, a, amt, tx, li }
+  const seen = new Set();
+  let liveMode = false, dirty = true, baseBlock = BAKED.toBlock;
+  const shown = { pct: 0, tokens: 0 }; // what the big numbers currently display (they ease toward the real value)
+
+  function addEvent(e) {
+    const id = e.tx + ':' + e.li;
+    if (seen.has(id)) return false;
+    seen.add(id); events.push(e); dirty = true;
+    if (liveMode) { e.fresh = Date.now(); if (e.k === 'dep') splash(e.amt); }
+    return true;
+  }
+  function ingestLogs(logs) {
+    let n = 0;
+    for (const l of logs || []) {
+      const t0 = l.topics && l.topics[0]; let k = null, a = null, amt = null;
+      if (t0 === TOPIC.dep) { k = 'dep'; a = '0x' + l.topics[1].slice(26); amt = tok(BigInt('0x' + l.data.slice(2, 66))); }
+      else if (t0 === TOPIC.wd) { k = 'wd'; a = '0x' + l.topics[1].slice(26); amt = tok(BigInt(l.data)); }
+      else if (t0 === TOPIC.claim) { k = 'claim'; a = '0x' + l.topics[2].slice(26); amt = tok(BigInt(l.data)); }
+      else if (t0 === TOPIC.pro) { k = 'claim'; a = '0x' + l.topics[1].slice(26); amt = tok(BigInt(l.data)); }
+      if (!k) continue;
+      const b = parseInt(l.blockNumber, 16);
+      const ts = l.blockTimestamp ? parseInt(l.blockTimestamp, 16) : estimateTs(b);
+      if (addEvent({ b, ts, k, a, amt, tx: l.transactionHash, li: parseInt(l.logIndex, 16) })) n++;
+    }
+    return n;
+  }
+  function estimateTs(b) {              // only used if the RPC leaves the timestamp off a log
+    if (S.head && S.headTs) return Math.round(S.headTs - (S.head - b) * 0.2);
+    return Math.round(Date.now() / 1000);
+  }
+
+  // ---------- loading ----------
+  async function loadConfig() {
+    try {
+      const j = await (await fetch(CONFIG_URL, { cache: 'no-store' })).json();
+      const s = j && j.settings || {};
+      const isAddr = v => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
+      if (isAddr(s.vault) && isAddr(s.v1)) {
+        ADDR = { v1: s.v1, v2: isAddr(s.v2) ? s.v2 : ADDR.v2, vault: s.vault };
+        extraAddrs = {};
+        for (const [k, v] of Object.entries(s)) if (isAddr(v) && !['v1', 'v2', 'vault'].includes(k)) extraAddrs[k] = v;
+      }
+    } catch (e) { /* keep the built-in addresses */ }
+    renderContracts();
+  }
+
+  async function loadStatic() {
+    const r = await rpcBatch([call(ADDR.v1, SEL.totalSupply), call(ADDR.vault, SEL.deadline), call(ADDR.v1, SEL.balanceOf + padAddr(DEAD))]);
+    S.supply = tok(big(r[0])); S.deadline = r[1] ? Number(BigInt(r[1])) : null; S.burned = tok(big(r[2])) || 0;
+    if (S.deadline) $('deadline').textContent = 'Deadline set in the vault contract: ' +
+      new Date(S.deadline * 1000).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) + ' your time (' +
+      new Date(S.deadline * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC).';
+  }
+
+  async function pollState() {
+    const r = await rpcBatch([
+      ['eth_getBlockByNumber', ['latest', false]], call(ADDR.v1, SEL.balanceOf + padAddr(ADDR.vault)),
+      call(ADDR.vault, SEL.claimsActive), call(ADDR.vault, SEL.totalClaimable), call(ADDR.vault, SEL.totalClaimed),
+      call(ADDR.vault, SEL.root), call(ADDR.vault, SEL.claimWindowEnd), call(ADDR.v2, SEL.totalSupply)
+    ]);
+    if (r[0]) { S.head = parseInt(r[0].number, 16); S.headTs = parseInt(r[0].timestamp, 16); }
+    if (r[1]) S.vaultBal = tok(big(r[1]));
+    S.claimsActive = !!(r[2] && BigInt(r[2]) === 1n);
+    S.claimable = tok(big(r[3])) || 0; S.claimed = tok(big(r[4])) || 0;
+    S.rootSet = !!(r[5] && BigInt(r[5]) !== 0n);
+    S.claimWindowEnd = r[6] ? Number(BigInt(r[6])) : 0;
+    S.v2Supply = tok(big(r[7]));
+    S.lastOk = Date.now(); dirty = true;
+  }
+
+  async function getLogs(from, to) {
+    const r = await rpcBatch([['eth_getLogs', [{ address: ADDR.vault, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16) }]]], [LOG_RPC]);
+    return r[0] || [];
+  }
+
+  const cacheKey = () => 'surplusMigration.v1.' + ADDR.vault.toLowerCase();
+  function loadCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(cacheKey()) || 'null');
+      if (c && c.toBlock > S.lastLogBlock && Array.isArray(c.ev)) { c.ev.forEach(e => addEvent(e)); S.lastLogBlock = c.toBlock; }
+    } catch (e) {}
+  }
+  function saveCache() {
+    try {
+      const ev = events.filter(e => e.b > baseBlock).map(({ b, ts, k, a, amt, tx, li }) => ({ b, ts, k, a, amt, tx, li }));
+      localStorage.setItem(cacheKey(), JSON.stringify({ toBlock: S.lastLogBlock, ev }));
+    } catch (e) {}
+  }
+
+  async function syncLogs() {
+    if (!S.head) return;
+    let from = S.lastLogBlock + 1;
+    const total = Math.max(1, Math.ceil((S.head - from + 1) / LOG_SPAN));
+    let done = 0;
+    while (from <= S.head) {
+      const to = Math.min(S.head, from + LOG_SPAN - 1);
+      ingestLogs(await getLogs(from, to));
+      S.lastLogBlock = to; from = to + 1; done++;
+      if (total > 2) { S.syncNote = 'Catching up on history: ' + Math.round(done / total * 100) + '%'; dirty = true; }
+    }
+    S.syncNote = ''; S.synced = true; liveMode = true; saveCache();
+  }
+
+  async function loop() {
+    try { await pollState(); await syncLogs(); }
+    catch (e) { S.err = e.message; dirty = true; }
+    setTimeout(loop, POLL_MS);
+  }
+
+  // ---------- formatting ----------
+  const nf = (n, d = 0) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  function compact(n) {
+    const a = Math.abs(n);
+    if (a >= 1e9) return nf(n / 1e9, 2) + 'B';
+    if (a >= 1e6) return nf(n / 1e6, 2) + 'M';
+    if (a >= 1e3) return nf(n / 1e3, 1) + 'K';
+    return nf(n, 0);
+  }
+  const short = a => a.slice(0, 6) + '…' + a.slice(-4);
+  function ago(ts) {
+    const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+    if (s < 60) return s + 's ago'; if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm ago';
+    return Math.floor(s / 86400) + 'd ago';
+  }
+  const link = (href, text, cls) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; if (cls) a.className = cls; return a; };
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+  // ---------- derived numbers ----------
+  function derive() {
+    const sorted = events.slice().sort((x, y) => x.b - y.b || x.li - y.li);
+    const ledger = new Map(); let net = 0, deps = 0, wds = 0, biggest = null, claims = 0;
+    const series = [];
+    for (const e of sorted) {
+      if (e.k === 'dep') { net += e.amt; deps++; ledger.set(e.a, (ledger.get(e.a) || 0) + e.amt); if (!biggest || e.amt > biggest.amt) biggest = e; }
+      else if (e.k === 'wd') { net -= e.amt; wds++; ledger.set(e.a, (ledger.get(e.a) || 0) - e.amt); }
+      else { claims++; continue; }
+      e.cum = net; series.push({ ts: e.ts, v: net });
+    }
+    const cut = Date.now() / 1000 - 86400;
+    let in24 = 0; for (const e of sorted) if (e.ts >= cut) in24 += e.k === 'dep' ? e.amt : e.k === 'wd' ? -e.amt : 0;
+    const holders = [...ledger.entries()].filter(([, v]) => v > 0.5).sort((x, y) => y[1] - x[1]);
+    // Headline: once the claims list is committed the vault's V1 is sold, so use the committed total; before that, the vault's V1 balance.
+    const migrated = S.claimable > 0 ? S.claimable : (S.vaultBal != null ? S.vaultBal : net);
+    return { sorted, series, net, deps, wds, biggest, claims, in24, holders, migrated };
+  }
+
+  // ---------- the fill ----------
+  function splash() {}
+
+  // ---------- theme and menu (shared with the live request feed) ----------
+  const rootEl = document.documentElement;
+  function setTheme(t) { rootEl.dataset.theme = t; $('theme').textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }
+  let theme = 'light';
+  try { theme = localStorage.getItem('surplusTape.theme') || 'light'; } catch (e) {}
+  setTheme(theme);
+  $('theme').addEventListener('click', () => {
+    setTheme(rootEl.dataset.theme === 'dark' ? 'light' : 'dark');
+    try { localStorage.setItem('surplusTape.theme', rootEl.dataset.theme); } catch (e) {}
+  });
+  $('menu').addEventListener('click', () => {
+    const open = $('links').hidden;
+    $('links').hidden = !open;
+    $('menu').textContent = open ? 'Close menu' : 'Menu';
+    $('menu').setAttribute('aria-expanded', String(open));
+  });
+
+  // ---------- rendering ----------
+  let lastFeedKey = '', D = null;
+  function render() {
+    D = derive();
+    const supply = S.supply;
+    if (supply) {
+      const lv = Math.max(0, Math.min(1, D.migrated / supply));
+      { const cells = 40, on = Math.round(lv * cells); $('bar').textContent = '[' + '#'.repeat(on) + '.'.repeat(cells - on) + ']'; } $('curTotal').textContent = nf(Math.round(D.migrated)) + ' V1'; $('curSub').textContent = nf(lv * 100, 2) + '% of total supply, net of withdrawals';
+      $('plateFoot').textContent = 'Documented live from the vault contract at Base block ' + nf(S.head) + '.';
+      const left = Math.max(0, supply - D.migrated - S.burned);
+      $('tLeft').textContent = compact(left);
+      $('tLeftSub').textContent = nf(left / supply * 100, 2) + '% of supply not yet deposited';
+      $('tokensSub').textContent = 'of ' + compact(supply) + ' total supply';
+    }
+    $('tHolders').textContent = S.synced || events.length ? nf(D.holders.length) : '–';
+    $('tDeps').textContent = nf(D.deps);
+    $('tDepsSub').textContent = D.wds ? nf(D.wds) + ' withdrawals so far' : 'no withdrawals so far';
+    $('t24').textContent = (D.in24 >= 0 ? '+' : '−') + compact(Math.abs(D.in24));
+    if (supply) $('t24Sub').textContent = 'net V1 deposited · ' + nf(Math.abs(D.in24) / supply * 100, 2) + '% of supply';
+    if (D.biggest) { $('tBig').textContent = compact(D.biggest.amt); $('tBigSub').textContent = 'by ' + short(D.biggest.a) + ' · ' + ago(D.biggest.ts); }
+    renderSteps(); renderFeed(); renderBoard(); renderChart(); renderClaims();
+    const ok = S.lastOk && Date.now() - S.lastOk < 20000;
+    $('liveText').textContent = ok ? (S.syncNote || ('Live. Base block ' + nf(S.head))) : (S.err ? 'Reconnecting (' + S.err + ')' : 'Connecting to Base…');
+  }
+
+  function renderSteps() {
+    const now = Date.now() / 1000, closed = S.deadline && now >= S.deadline;
+    const phase = S.claimsActive ? 4 : S.rootSet ? 3 : closed ? 2 : 1;
+    for (let i = 1; i <= 4; i++) $('st' + i).className = i < phase ? 'done' : i === phase ? 'now' : '';
+    if (S.claimsActive) $('st4').className = 'now';
+  }
+
+  function renderFeed() {
+    const SHOWN = 25, list = D.sorted.slice(-SHOWN).reverse();
+    const key = list.length ? list[0].tx + list[0].li + list.length : '';
+    const feed = $('feed');
+    if (key === lastFeedKey) { feed.querySelectorAll('[data-ts]').forEach(n => { n.textContent = ago(+n.dataset.ts); }); return; }
+    lastFeedKey = key;
+    const frag = document.createDocumentFragment(), now = Date.now();
+    if (!list.length) { const tr = el('tr'); const td = el('td', 'muted', S.synced ? 'No deposits yet.' : 'Loading deposits…'); td.colSpan = 6; tr.appendChild(td); frag.appendChild(tr); }
+    for (const e of list) {
+      const tr = el('tr', e.fresh && now - e.fresh < 4000 ? 'fresh' : '');
+      const when = el('td', null, ago(e.ts)); when.dataset.ts = e.ts; when.title = new Date(e.ts * 1000).toLocaleString(); tr.appendChild(when);
+      tr.appendChild(el('td', e.k === 'wd' ? 'kind-wd' : '', e.k === 'dep' ? 'Deposit' : e.k === 'wd' ? 'Withdrawal' : 'V2 claimed'));
+      const who = el('td', 'mono'); who.appendChild(link(SCAN + '/address/' + e.a, short(e.a))); tr.appendChild(who);
+      tr.appendChild(el('td', 'n', (e.k === 'wd' ? '−' : '+') + nf(Math.round(e.amt))));
+      tr.appendChild(el('td', 'n', e.cum != null ? compact(e.cum) + (S.supply ? ' (' + nf(e.cum / S.supply * 100, 2) + '%)' : '') : ''));
+      const rc = el('td'); rc.appendChild(link(SCAN + '/tx/' + e.tx, 'transaction')); tr.appendChild(rc);
+      frag.appendChild(tr);
+    }
+    feed.replaceChildren(frag);
+    $('histNote').textContent = 'Latest ' + list.length + ' of ' + nf(D.deps + D.wds) + ' entries. New deposits appear here within a few seconds of landing on-chain.';
+  }
+
+  function renderBoard() {
+    const top = D.holders.slice(0, 10), board = $('board'), frag = document.createDocumentFragment();
+    if (!top.length) { const tr = el('tr'); const td = el('td', 'muted', 'Loading…'); td.colSpan = 4; tr.appendChild(td); frag.appendChild(tr); }
+    const max = top.length ? top[0][1] : 1;
+    top.forEach(([a, v], i) => {
+      const tr = el('tr'); tr.title = a;
+      tr.appendChild(el('td', 'n', String(i + 1)));
+      const who = el('td', 'mono'); who.appendChild(link(SCAN + '/address/' + a, short(a))); tr.appendChild(who);
+      tr.appendChild(el('td', 'n', nf(Math.round(v))));
+      const sh = el('td'), bar = el('span', 'share'); bar.style.width = Math.max(1, Math.round(v / max * 140)) + 'px';
+      sh.appendChild(bar); sh.append(S.supply ? nf(v / S.supply * 100, 2) + '%' : ''); tr.appendChild(sh);
+      frag.appendChild(tr);
+    });
+    board.replaceChildren(frag);
+  }
+
+  // Cumulative chart: one series, so no legend; hover shows the exact value.
+  let chartGeo = null;
+  function renderChart() {
+    const svg = $('chart'), pts = D.series, W = svg.clientWidth || 800, H = 280, m = { l: 46, r: 14, t: 12, b: 26 };
+    const NS = 'http://www.w3.org/2000/svg';
+    const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.replaceChildren();
+    if (pts.length < 2 || !S.supply) { const t = mk('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'axis' }); t.textContent = 'Loading deposit history…'; svg.appendChild(t); chartGeo = null; return; }
+    const t0 = pts[0].ts, t1 = Math.max(pts[pts.length - 1].ts, Date.now() / 1000);   // t1 is now: the line stops here
+    const tEnd = S.deadline ? Math.max(S.deadline, t1) : t1;                             // the time axis runs on to the closing time
+    const top = 100;                    // the whole supply is the ceiling
+    const x = ts => m.l + (ts - t0) / (tEnd - t0 || 1) * (W - m.l - m.r), y = pct => H - m.b - pct / top * (H - m.t - m.b);
+    const defs = mk('defs', {}), g = mk('linearGradient', { id: 'fillGrad', x1: 0, y1: 0, x2: 0, y2: 1 });
+    g.appendChild(mk('stop', { offset: '0%', 'stop-color': '#3dffb0', 'stop-opacity': 0.32 })); g.appendChild(mk('stop', { offset: '100%', 'stop-color': '#3dffb0', 'stop-opacity': 0 }));
+    defs.appendChild(g); svg.appendChild(defs);
+    for (let i = 0; i <= 4; i++) {
+      const p = top / 4 * i, yy = y(p);
+      svg.appendChild(mk('line', { x1: m.l, x2: W - m.r, y1: yy, y2: yy, class: 'grid' }));
+      const t = mk('text', { x: m.l - 8, y: yy + 4, 'text-anchor': 'end', class: 'axis' }); t.textContent = p + '%'; svg.appendChild(t);
+    }
+    const days = Math.max(1, Math.round((tEnd - t0) / 86400)), stepD = Math.ceil(days / 6);
+    for (let d = 0; d <= days; d += stepD) {
+      const ts = t0 + d * 86400; if (ts > tEnd) break;
+      const t = mk('text', { x: x(ts), y: H - 6, 'text-anchor': d === 0 ? 'start' : 'middle', class: 'axis' });
+      t.textContent = new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' }); svg.appendChild(t);
+    }
+    let d = 'M' + x(t0) + ' ' + y(0), prev = 0;
+    for (const p of pts) { const px = x(p.ts), pv = p.v / S.supply * 100; d += ' L' + px + ' ' + y(prev) + ' L' + px + ' ' + y(pv); prev = pv; }
+    d += ' L' + x(t1) + ' ' + y(prev);
+    svg.appendChild(mk('path', { d: d + ' L' + x(t1) + ' ' + y(0) + ' Z', class: 'area' }));
+    svg.appendChild(mk('path', { d, class: 'lineP' }));
+    if (S.deadline && S.deadline > t0) {                 // the hard cutoff
+      const dx = x(S.deadline);
+      svg.appendChild(mk('line', { x1: dx, x2: dx, y1: m.t, y2: H - m.b, class: 'cross' }));
+      const t = mk('text', { x: dx - 6, y: m.t + 14, 'text-anchor': 'end', class: 'axis' });
+      t.textContent = 'Deposits close ' + new Date(S.deadline * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' }); svg.appendChild(t);
+    }
+    const cross = mk('line', { y1: m.t, y2: H - m.b, class: 'cross', visibility: 'hidden' }), dot = mk('circle', { r: 5, class: 'pt', visibility: 'hidden' });
+    svg.appendChild(cross); svg.appendChild(dot);
+    chartGeo = { x, y, t0, t1, tEnd, m, W, H, pts, cross, dot };
+    $('chartNote').textContent = 'Net V1 in the vault as a share of total supply, from ' + nf(D.deps) + ' deposits and ' + nf(D.wds) + ' withdrawals. The chart runs to 100% of supply and to the closing time; the line stops at now. Hover for exact values.';
+  }
+  function chartHover(ev) {
+    const gq = chartGeo, tip = $('tip'); if (!gq) return;
+    const rect = $('chart').getBoundingClientRect(), px = (ev.clientX - rect.left) / rect.width * gq.W;
+    const ts = gq.t0 + (px - gq.m.l) / (gq.W - gq.m.l - gq.m.r) * (gq.tEnd - gq.t0);
+    let lo = 0, hi = gq.pts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (gq.pts[mid].ts <= ts) lo = mid; else hi = mid - 1; }
+    const p = gq.pts[lo], pct = p.v / S.supply * 100, cx = gq.x(Math.max(gq.t0, Math.min(gq.t1, ts))), cy = gq.y(pct);
+    gq.cross.setAttribute('x1', cx); gq.cross.setAttribute('x2', cx); gq.cross.setAttribute('visibility', 'visible');
+    gq.dot.setAttribute('cx', cx); gq.dot.setAttribute('cy', cy); gq.dot.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('b', null, nf(pct, 2) + '%'), document.createElement('br'), document.createTextNode(compact(p.v) + ' V1'), document.createElement('br'),
+      el('span', 'muted', new Date(Math.max(gq.t0, Math.min(gq.t1, ts)) * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
+    tip.style.left = (cx / gq.W * rect.width) + 'px'; tip.style.top = (cy / gq.H * rect.height) + 'px'; tip.style.opacity = 1;
+  }
+  $('chartWrap').addEventListener('pointermove', chartHover);
+  $('chartWrap').addEventListener('pointerleave', () => { $('tip').style.opacity = 0; if (chartGeo) { chartGeo.cross.setAttribute('visibility', 'hidden'); chartGeo.dot.setAttribute('visibility', 'hidden'); } });
+  window.addEventListener('resize', () => { dirty = true; });
+
+  function renderClaims() {
+    const box = $('claims'), now = Date.now() / 1000;
+    if (S.claimsActive) {
+      box.classList.remove('locked'); $('claimTag').textContent = 'Claims are open'; $('claimTag').className = 'tag on';
+      $('claimHead').textContent = 'Holders are claiming V2 from the vault, 1 V2 per V1 deposited.';
+      $('claimLive').hidden = false;
+      const pct = S.claimable ? S.claimed / S.claimable * 100 : 0;
+      $('claimBar').style.width = Math.min(100, pct) + '%'; $('claimPct').textContent = nf(pct, 2) + '% claimed';
+      $('claimNums').textContent = compact(S.claimed) + ' of ' + compact(S.claimable) + ' V2 · ' + nf(D.claims) + ' claim transactions';
+      $('claimNote').textContent = S.claimWindowEnd ? 'The vault lists its claim window as ending ' + new Date(S.claimWindowEnd * 1000).toLocaleDateString([], { dateStyle: 'long' }) + '.' : '';
+    } else {
+      box.classList.add('locked'); $('claimLive').hidden = true; $('claimTag').className = 'tag';
+      const closed = S.deadline && now >= S.deadline;
+      $('claimTag').textContent = S.rootSet ? 'Claims list committed' : closed ? 'Waiting for launch' : 'Not open yet';
+      $('claimHead').textContent = S.rootSet ? 'The claims list is on-chain (' + compact(S.claimable) + ' V2). Claims open when the launch transaction runs.'
+        : closed ? 'Deposits are closed. Next: the claims list is committed, then claims open.' : 'Claims open after deposits close and the launch transaction runs.';
+      $('claimNote').textContent = 'According to the published contract source, V2 is claimed from the same vault contract. This panel switches on by itself the moment the vault reports claims as open' +
+        (S.v2Supply != null ? '. V2 token supply right now: ' + compact(S.v2Supply) + '.' : '.');
+    }
+  }
+
+  function renderContracts() {
+    $('lotAddr').textContent = ADDR.vault;
+    const box = $('contracts'), rows = [['Migration vault (deposits and claims)', ADDR.vault], ['V1 token', ADDR.v1], ['V2 token', ADDR.v2]];
+    for (const [k, v] of Object.entries(extraAddrs)) rows.push([k, v]);
+    const frag = document.createDocumentFragment();
+    for (const [name, a] of rows) { const d = el('div'); d.appendChild(el('span', null, name)); const c = document.createElement('code'); c.appendChild(link(SCAN + '/address/' + a, a)); d.appendChild(c); frag.appendChild(d); }
+    box.replaceChildren(frag);
+  }
+
+  // ---------- ticking ----------
+  function tick() {
+    const now = Date.now() / 1000;
+    if (S.deadline) {
+      const left = Math.max(0, Math.floor(S.deadline - now)), done = left === 0;
+      $('countTitle').textContent = done ? 'Closed' : 'Time remaining';
+      $('count').classList.toggle('done', done);
+      $('cd').textContent = Math.floor(left / 86400); $('ch').textContent = String(Math.floor(left % 86400 / 3600)).padStart(2, '0');
+      $('cm').textContent = String(Math.floor(left % 3600 / 60)).padStart(2, '0'); $('cs').textContent = String(left % 60).padStart(2, '0');
+    }
+    if (dirty) { dirty = false; render(); }
+    else if (D) { $('feed').querySelectorAll('[data-ts]').forEach(n => { n.textContent = ago(+n.dataset.ts); }); renderSteps(); }
+  }
+  function ease() {                    // the headline numbers glide to their new values
+    if (D && S.supply) {
+      const tp = D.migrated / S.supply * 100, tt = D.migrated;
+      shown.pct += (tp - shown.pct) * 0.08; shown.tokens += (tt - shown.tokens) * 0.08;
+      if (Math.abs(tp - shown.pct) < 0.0005) shown.pct = tp; if (Math.abs(tt - shown.tokens) < 1) shown.tokens = tt;
+      $('pct').textContent = nf(shown.pct, 2); $('tokens').textContent = nf(Math.round(shown.tokens)) + ' V1';
+    }
+    requestAnimationFrame(ease);
+  }
+
+  // ---------- start ----------
+  (async () => {
+    // History comes from history.json (kept fresh by a scheduled GitHub Action); the copy built into this file is the fallback.
+    let H = BAKED;
+    const config = loadConfig();        // runs while the history file downloads
+    try { const r = await fetch(HISTORY_URL, { cache: 'no-cache' }); if (r.ok) { const j = await r.json(); if (j && Array.isArray(j.ev) && j.toBlock > H.toBlock) H = j; } } catch (e) {}
+    for (const e of H.ev) addEvent({ b: e[0], ts: e[1], k: e[2] ? 'wd' : 'dep', a: e[3], amt: e[4], tx: e[5], li: e[6] });
+    baseBlock = H.toBlock; S.lastLogBlock = H.toBlock;
+    requestAnimationFrame(ease);
+    setInterval(tick, 1000); tick();
+    setInterval(loadConfig, 60000);
+    await config;
+    loadCache();
+    for (let i = 0; i < 5; i++) { try { await loadStatic(); break; } catch (e) { S.err = e.message; await new Promise(r => setTimeout(r, 2000)); } }
+    loop();
+  })();
+})();
+</script>
+</body>
+</html>
